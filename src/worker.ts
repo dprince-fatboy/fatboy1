@@ -237,11 +237,12 @@ export class League extends DurableObject<Env> {
     const s = await this.saved();
     if (!s) return { error: NOT_CONNECTED };
     if (s.source === "demo") return { page: buildPlayers(s.rec, demoPlayers(), role) };
-    const data = await this.perUpdate("players", s.rec.snapshot.syncedAt, async () => {
-      const [found, keys] = await Promise.all([fetchPlayers(this.api()), this.teamKeys()]);
-      return { data: toPlayers(found, keys), complete: !!found.heisman && !!found.stats };
+    const data = await this.perUpdate("players-v2", s.rec.snapshot.syncedAt, async () => {
+      const [found, league] = await Promise.all([fetchPlayers(this.api()), fetchLeague(this.api())]);
+      const keys = new Map(league.members.map((m) => [m.team_key, String(m.user_id)]));
+      return { data: toPlayers(found, keys, league), complete: !!found.heisman && !!found.stats && !!found.awards };
     });
-    if (!data) return this.unavailable("players", "Player stats aren't", role);
+    if (!data) return this.unavailable("players-v2", "Player stats aren't", role);
     return { page: buildPlayers(s.rec, data, role) };
   }
 

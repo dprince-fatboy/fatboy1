@@ -361,6 +361,36 @@ export function mountApp(backend: Backend) {
       out.push(ul);
     }
 
+    out.push(el("h2", "Players of the Week"));
+    const w = info.weekly;
+    if (!w) out.push(notYet("weekly awards"));
+    else if (!w.top.length && !w.others.length) out.push(el("p", "No weekly awards yet this season."));
+    else {
+      const winners = (list: typeof w.top) => {
+        const ul = el("ul");
+        for (const p of list) {
+          const li = el("li", p.name, { className: `plain race${p.user ? " users" : ""}` });
+          li.append(...[p.title, p.about, p.line, p.game].filter(Boolean).map((t) => el("small", t)));
+          ul.append(li);
+        }
+        return ul;
+      };
+      const more = (title: string, body: HTMLElement) => {
+        const d = el("details");
+        d.append(el("summary", title), body);
+        return d;
+      };
+      out.push(el("p", `${w.asOf}. Your league's players are in yellow.`));
+      // With nobody to feature, show everyone straight away.
+      out.push(winners(w.top.length ? w.top : w.others));
+      if (w.top.length && w.others.length) out.push(more(`Other conference winners (${w.others.length})`, winners(w.others)));
+      if (w.earlier.length) {
+        const ul = el("ul");
+        ul.append(...w.earlier.map((t) => el("li", t, { className: "plain" })));
+        out.push(more(`Your league's earlier winners (${w.earlier.length})`, ul));
+      }
+    }
+
     out.push(el("h2", "Season leaders"));
     const l = info.leaders;
     if (!l) out.push(notYet("player stats"));

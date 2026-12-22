@@ -16,7 +16,7 @@ const html = await readFile("web/index.html", "utf8");
 
 const head = {
   live: `<meta name="robots" content="noindex, nofollow">`,
-  preview: `<meta name="claude:search" content="A phone page showing which players in an online college football dynasty have played this week, who needs to ready up, and who is ready. People mark games as played, copy a group-chat reminder, and set the advance time. A League tab has standings, next matchups and head-to-head records, and a Recruiting tab has class rankings and commitment news. A Stats tab has the Heisman Watch and season leaders. Tapping a score opens its box score. Football-leather header with laces that fill in; uses a made-up league. Also: league tracker, week tracker.">`,
+  preview: `<meta name="claude:search" content="A phone page showing which players in an online college football dynasty have played this week, who needs to ready up, and who is ready. People mark games as played, copy a group-chat reminder, and set the advance time. A League tab has standings, next matchups and head-to-head records, and a Recruiting tab has class rankings and commitment news. A Stats tab has the Heisman Watch, players of the week and season leaders. Tapping a score opens its box score. Football-leather header with laces that fill in; uses a made-up league. Also: league tracker, week tracker.">`,
 };
 
 await mkdir("dist", { recursive: true });

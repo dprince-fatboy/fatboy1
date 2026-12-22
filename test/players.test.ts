@@ -1,4 +1,4 @@
-import type { HeismanRank, Period, PlayerStat } from "cfb27-dynasty";
+import type { Award, HeismanRank, Period, PlayerStat } from "cfb27-dynasty";
 import { expect, it } from "vitest";
 import { demoPlayers, demoSnapshot } from "../src/core/demo.ts";
 import { newRecord } from "../src/core/league.ts";
@@ -13,7 +13,7 @@ const p = (name: string, team_key: number, stats: Record<string, number>) => ({ 
 const h = (rank: number, team_key: number, over: Partial<HeismanRank> = {}) =>
   ({ rank, name: `P${rank}`, position: "QB", class_year: "JR", team_key, team_name: "Texas", last_game: "", stat_line: "", new: false, movement: 0, ...over }) as HeismanRank;
 const build = (stats: PlayerStat[] | null, role: Role = "player", heisman: HeismanRank[] | null = null) =>
-  buildPlayers(rec, toPlayers({ stats: stats && { period, data: stats }, heisman: heisman && { period, data: heisman } }, keys), role);
+  buildPlayers(rec, toPlayers({ stats: stats && { period, data: stats }, heisman: heisman && { period, data: heisman }, awards: null }, keys), role);
 
 it("ranks leaders on users' teams only and skips zeroes", () => {
   const l = build([p("A", 10, { passYards: 900 }), p("B", 20, { passYards: 1500 }), p("C", 10, { passYards: 0 }), p("D", 55, { passYards: 9000 }), p("E", 99, { passYards: 8000 })]).leaders!;
@@ -40,7 +40,7 @@ it("shows the Heisman race with whose player it is and how he moved", () => {
 });
 
 it("keeps not collected yet apart from nothing to show", () => {
-  expect(build(null)).toEqual({ heisman: null, leaders: null });
+  expect(build(null)).toEqual({ weekly: null, heisman: null, leaders: null });
   expect(build([], "commissioner", [])).toMatchObject({ heisman: { players: [] }, leaders: { boards: [], note: null } });
 });
 
@@ -48,4 +48,21 @@ it("the made-up league fills every board", () => {
   const info = buildPlayers(rec, demoPlayers(), "player");
   expect(info.leaders!.boards.map((b) => b.players.length)).toEqual(BOARDS.map(() => 8));
   expect(info.heisman!.players).toHaveLength(4);
+});
+
+const award = (week: number, name: string, conference: string, team_key: number, title = "Offensive Player of the Week"): Award =>
+  ({ season: 2038, week, award: title, conference, player_key: 1, name, position: "QB", jersey: 1, overall: 90, class_year: "JR", team_key, team_name: team_key === 10 ? "Texas" : "Iowa", team_rank: 0, game: "W 30-7", stat_line: "300 yards" });
+const weekly = (data: Award[]) => buildPlayers(rec, toPlayers({ stats: null, heisman: null, awards: { season: 2038, data } }, keys), "player").weekly!;
+
+it("features national winners and the league's own from the latest week", () => {
+  const w = weekly([award(9, "Mine", "SEC", 10), award(9, "Nat", "National", 55), award(9, "Other", "ACC", 55), award(8, "Before", "SEC", 10, "SEC Defensive Player of the Week"), award(8, "Not ours", "SEC", 55)]);
+  expect(w.top.map((x) => [x.title, x.name, x.about, x.user])).toEqual([
+    ["National Offensive Player of the Week", "Nat", "QB, Iowa", false], ["SEC Offensive Player of the Week", "Mine", "QB, Mike (Texas)", true],
+  ]);
+  expect(w.others.map((x) => x.name)).toEqual(["Other"]);
+  expect(w.earlier).toEqual(["Before, QB, Mike (Texas). SEC Defensive Player of the Week"]);
+});
+
+it("copes with a season that has no awards yet", () => {
+  expect(weekly([])).toEqual({ asOf: "2038", top: [], others: [], earlier: [] });
 });

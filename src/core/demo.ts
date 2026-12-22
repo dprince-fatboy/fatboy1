@@ -153,7 +153,24 @@ export function demoPlayers(): PlayersData {
     [["WR", "WR", "TE"], 8, 1], [["MIKE", "SS", "WILL"], 58, 4], [["LEDG", "REDG", "DT"], 7.5, 0.5], [["CB", "FS"], 4, 0.4],
   ];
   const player = (n: number) => `${first[n % 8]} ${last[(n * 3 + (n >> 3)) % 8]}`;
+  const winner = (week: number, award: string, conference: string, name: string, position: string, i: number | string, game: string, line: string) => ({
+    week, label: `Week ${week}`, award, conference, name, position, game, line,
+    team: typeof i === "number" ? people[i][1] : i, memberId: typeof i === "number" ? id(i) : null,
+  });
+  const off = "Offensive Player of the Week", def = "Defensive Player of the Week";
   return {
+    weekly: {
+      season: 2027,
+      winners: [
+        winner(5, off, "National", player(3), "QB", 1, "W 45-20 vs Duke", "27/33, 391 yards, 5 TD"),
+        winner(5, def, "National", "Trey Vance", "CB", "Georgia", "W 24-10 at Auburn", "6 tackles, 2 INT, 1 TD"),
+        winner(5, off, "SEC", player(5), "WR", 5, "W 35-20 vs Duke", "9 catches, 164 yards, 2 TD"),
+        winner(5, def, "SEC", "Trey Vance", "CB", "Georgia", "W 24-10 at Auburn", "6 tackles, 2 INT, 1 TD"),
+        winner(5, off, "ACC", "Malik Dunn", "HB", "Clemson", "W 31-28 vs Duke", "25 carries, 188 yards, 3 TD"),
+        winner(4, off, "Big Ten", player(9), "HB", 6, "W 38-14 at Iowa", "21 carries, 176 yards, 3 TD"),
+        winner(3, def, "Big 12", player(18), "LEDG", 4, "W 27-6 vs Baylor", "7 tackles, 3 sacks"),
+      ],
+    },
     heisman: {
       asOf: "2027, Week 6",
       players: [

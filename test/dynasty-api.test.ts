@@ -1,7 +1,7 @@
 import type { Game, League, Member } from "cfb27-dynasty";
 import { expect, it } from "vitest";
 import { buildView, newRecord } from "../src/core/league.ts";
-import { toLeagueData, toSnapshot } from "../src/dynasty-api.ts";
+import { toLeagueData, toPlayers, toSnapshot } from "../src/dynasty-api.ts";
 
 const ISO = "2026-12-22T12:00:00Z";
 const period = (id: number, text: string) => ({ id, season: 2027, season_text: text, first_seen_at: ISO, last_seen_at: ISO });
@@ -111,4 +111,14 @@ it("labels the season from the week it's sure of, not the schedule's own numbers
 
 it("hides Dynasty API's shared accounts without any setup", () => {
   expect(map({ members: [member(1, { user_name: "pc-sync-01" }), member(2)] }).members.map((m) => m.tracker)).toEqual([true, false]);
+});
+
+it("names award weeks from the schedule, and only for the same season", () => {
+  const l = league("2027 Wk 9");
+  const g = (week: number, shown: string, away: string): Game => ({ ...game(shown, 1, -1), week, away: { team: away, team_key: 0, score: 0, user_id: -1 } });
+  const d = { league: l, period: l.current_period!, members: [member(1, { opponent: "Miami" })], games: [g(7, "7", "Rice"), g(8, "8", "Miami")] };
+  const awards = (season: number) => ({ season, data: [{ season, week: 7, name: "X", award: "A", conference: "", team_key: 1 }, { season, week: 3, name: "Y", award: "A", conference: "", team_key: 1 }] as never });
+  const labels = (season: number) => toPlayers({ heisman: null, stats: null, awards: awards(season) }, new Map(), d).weekly!.winners.map((w) => w.label);
+  expect(labels(2027)).toEqual(["Week 8", ""]);
+  expect(labels(2026)).toEqual(["", ""]);
 });

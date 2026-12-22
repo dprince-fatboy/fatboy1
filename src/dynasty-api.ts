@@ -2,12 +2,12 @@
 // Several fields are documented only as "string", so anything unrecognised is
 // an error or a logged warning rather than a guess shown as fact.
 import {
-  DynastyApiError, DynastyClient, NotFoundError, type Game as ApiGame, type HeismanRank, type HistoryEntry, type League as ApiLeague, type Member as ApiMember, type Period, type PlayerStat, type Recruit, type RecruitEvent, type RecruitingClass, type Standing as ApiStanding,
+  DynastyApiError, DynastyClient, NotFoundError, type Award, type Game as ApiGame, type HeismanRank, type HistoryEntry, type League as ApiLeague, type Member as ApiMember, type Period, type PlayerStat, type Recruit, type RecruitEvent, type RecruitingClass, type Standing as ApiStanding,
 } from "cfb27-dynasty";
 import { readBox, type BoxScore } from "./core/box.ts";
 import type { HistoryData, HistoryItem } from "./core/history.ts";
 import type { LeagueData, SeasonGame } from "./core/info.ts";
-import { BOARDS, type Board, type PlayersData } from "./core/players.ts";
+import { BOARDS, type Board, type PlayersData, type Winner } from "./core/players.ts";
 import { schoolKey, type Commit, type NewsItem, type RecruitingData } from "./core/recruiting.ts";
 import type { Game, Snapshot, Week } from "./core/types.ts";
 
@@ -151,17 +151,22 @@ export function toSeason(games: ApiGame[], season: number, label: (g: ApiGame) =
     .map((g) => ({ week: g.week, label: label(g), home: side(g.home), away: side(g.away), played: g.played, ...boxId(g) }));
 }
 
-export function toLeagueData(d: ApiData, standings: ApiStanding[], past: LeagueData["seasons"], missing: number[] = []): LeagueData {
-  const season = d.period.season;
+/** Names for this season's weeks. Schedule labels can be off by a week, so count from the week we're sure of. */
+function weekLabels(d: ApiData): { index: number | null; label: (g: Pick<ApiGame, "week" | "displayed_week" | "bowl_name">) => string } {
   const name = weekName(d.period.season_text);
   const n = name.match(/^wk (\d+)$/)?.[1];
-  const index = findWeek(d.members, d.games.filter((g) => g.season === season), name);
-  // Schedule labels can be off by a week, so count from the week we're sure of.
-  const label = (g: ApiGame) => {
+  const index = findWeek(d.members, d.games.filter((g) => g.season === d.period.season), name);
+  const label = (g: Pick<ApiGame, "week" | "displayed_week" | "bowl_name">) => {
     if (g.bowl_name) return g.bowl_name;
     if (!/^(wk|week)?\.? ?\d+$/i.test(g.displayed_week.trim())) return g.displayed_week;
     return n !== undefined && index !== null ? `Week ${Number(n) + g.week - index}` : "";
   };
+  return { index, label };
+}
+
+export function toLeagueData(d: ApiData, standings: ApiStanding[], past: LeagueData["seasons"], missing: number[] = []): LeagueData {
+  const season = d.period.season;
+  const { index, label } = weekLabels(d);
   const current = toSeason(d.games, season, label).map((g) => (g.week === index ? { ...g, current: true } : g));
   const teams = new Map(d.members.map((m) => [m.team_key, String(m.user_id)]));
   return {
@@ -258,15 +263,17 @@ export function toRecruiting(d: ApiRecruiting, members: { id: string; team: stri
 export interface ApiPlayers {
   heisman: { period: Period; data: HeismanRank[] | null } | null;
   stats: { period: Period; data: PlayerStat[] | null } | null;
+  awards: { season: number; data: Award[] | null } | null;
 }
 
 export async function fetchPlayers(client: DynastyClient): Promise<ApiPlayers> {
   const slow = { timeoutMs: 20_000 };
-  const [heisman, stats] = await Promise.all([
+  const [heisman, stats, awards] = await Promise.all([
     ifCollected("heisman", client.listHeismanWatch({}, slow)),
     ifCollected("player stats", client.listPlayerStats({}, slow)),
+    ifCollected("awards", client.listAwards({}, slow)),
   ]);
-  return { heisman, stats };
+  return { heisman, stats, awards };
 }
 
 // Dynasty API documents only "passYards" and "defenseSacks", so accept the usual
@@ -288,7 +295,9 @@ const SPELLINGS: Record<Board, string[]> = {
 };
 const LEADERS_KEPT = 25;
 
-export function toPlayers(d: ApiPlayers, teamKeys: Map<number, string>): PlayersData {
+/** `league` supplies the names of the weeks. */
+export function toPlayers(d: ApiPlayers, teamKeys: Map<number, string>, league?: ApiData): PlayersData {
+  const weekly = d.awards && { season: d.awards.season, winners: toWinners(d.awards, teamKeys, league) };
   const asOf = (p: Period) => `${p.season}, ${weekLabel(p.season_text)}`;
   const heisman = d.heisman && {
     asOf: asOf(d.heisman.period),
@@ -297,7 +306,7 @@ export function toPlayers(d: ApiPlayers, teamKeys: Map<number, string>): Players
       game: h.last_game, line: h.stat_line, isNew: h.new, moved: h.movement,
     })),
   };
-  if (!d.stats) return { heisman, leaders: null };
+  if (!d.stats) return { weekly, heisman, leaders: null };
 
   const players = d.stats.data ?? [];
   // Players may carry only the stats they have, so gather names from everyone.
@@ -317,7 +326,7 @@ export function toPlayers(d: ApiPlayers, teamKeys: Map<number, string>): Players
     }];
   });
   // Before anyone has played there are no stats to recognise, which isn't a problem.
-  return { heisman, leaders: { asOf: asOf(d.stats.period), boards, unmatched: missing.length && sent.length ? { boards: missing, sent } : null } };
+  return { weekly, heisman, leaders: { asOf: asOf(d.stats.period), boards, unmatched: missing.length && sent.length ? { boards: missing, sent } : null } };
 }
 
 /** Names a box score in links and storage: the season and the game's key. */
@@ -357,4 +366,19 @@ export function toHistory(entries: HistoryEntry[]): HistoryData {
     };
   });
   return items.length || !entries.length ? { items } : { items, onlyOlder: new Set(entries.map((e) => e.season)).size };
+}
+
+function toWinners({ season, data }: NonNullable<ApiPlayers["awards"]>, teamKeys: Map<number, string>, league?: ApiData): Winner[] {
+  // Awards number their weeks the way the schedule does, so its names fit.
+  const names = league && league.period.season === season ? weekLabels(league).label : () => "";
+  const weekGames = new Map((league?.games ?? []).filter((g) => g.season === season).map((g) => [g.week, g]));
+  const label = (week: number) => {
+    const g = weekGames.get(week);
+    // Bowls share a week, so one bowl's name doesn't fit them all.
+    return g && !g.bowl_name ? names(g) : "";
+  };
+  return (data ?? []).filter((a) => a.name).map((a) => ({
+    week: a.week, label: label(a.week), award: a.award, conference: a.conference, name: a.name, position: a.position,
+    team: a.team_name, memberId: teamKeys.get(a.team_key) ?? null, game: a.game, line: a.stat_line,
+  }));
 }
