@@ -159,8 +159,18 @@ export class League extends DurableObject<Env> {
 
   private async viewFor(rec: LeagueRecord, role: Role): Promise<View> {
     const view = buildView(rec, role, Date.now());
-    return role === "commissioner" ? { ...view, chat: await this.chatStatus() } : view;
+    return role === "commissioner" ? { ...view, chat: await this.chatStatus(), ...(this.source === "api" && { phones: await this.signedUp(rec) }) } : view;
   }
+
+  /** Who has notifications on, those without first. */
+  private async signedUp(rec: LeagueRecord): Promise<View["phones"]> {
+    const phones = (await this.phones()).map(([, p]) => p);
+    return rec.snapshot.members.filter((m) => !m.tracker).map((m) => {
+      const mine = phones.filter((p) => p.memberId === m.id);
+      return { name: m.name, count: mine.length, noWarning: !!mine.length && !mine.some((p) => wantsOf(p).includes("deadline")) };
+    }).sort((x, y) => Math.min(x.count, 1) - Math.min(y.count, 1) || x.name.localeCompare(y.name));
+  }
+
 
   private async chatStatus(): Promise<string> {
     if (this.source === "demo") return "Discord posts start once a real league is connected.";

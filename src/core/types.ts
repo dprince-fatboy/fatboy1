@@ -114,5 +114,7 @@ export interface View {
   role: Role;
   /** How the group chat posts are doing, for the commissioner. */
   chat?: string;
+  /** Who has notifications on, for the commissioner only. */
+  phones?: { name: string; count: number; /** None of their phones get the advance warning. */ noWarning: boolean }[];
   rows: Row[];
 }

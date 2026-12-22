@@ -252,6 +252,18 @@ export function mountApp(backend: Backend) {
 
     $("chat").textContent = v.chat ?? "";
     $("chat").hidden = !v.chat;
+    $("signed-up").hidden = !v.phones;
+    if (v.phones) {
+      const ul = el("ul");
+      for (const p of v.phones) {
+        const li = el("li");
+        li.append(el("strong", p.name));
+        if (p.noWarning) li.append(el("small", "Turned off the advance warning"));
+        li.append(el("span", p.count > 1 ? `${p.count} phones` : p.count ? "On" : "Off", { className: "result" }));
+        ul.append(li);
+      }
+      $("signed-up").replaceChildren(el("h3", "Who's signed up"), el("p", `${v.phones.filter((p) => p.count).length} of ${v.phones.length} have notifications on.`), ul);
+    }
     const notes = v.rows.filter((r) => r.sourceNote);
     $("source").hidden = !notes.length;
     $("source-list").replaceChildren(...notes.map((r) => el("p", `${r.name}: ${r.sourceNote}`)));

@@ -145,3 +145,5 @@ textarea { display: block; width: 100%; font: 17px/1.4 var(--body); color: var(-
   li, summary, .cover, svg { break-inside: avoid; }
   h2, h3 { break-after: avoid; }
 }
+#signed-up { margin-block: 20px; }
+#signed-up li { min-height: 48px; }
