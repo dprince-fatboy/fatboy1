@@ -67,6 +67,7 @@ export function buildView(rec: LeagueRecord, role: Role, now: number): View {
     leagueName: s.leagueName,
     weekKey: weekKey(rec),
     weekLabel: currentWeek(rec)?.label ?? "New week",
+    noGames: !!currentWeek(rec)?.noGames,
     nextWeekLabel: rec.advance ? null : (s.nextWeek?.label ?? null),
     startedByHand: !!rec.advance,
     deadline: rec.deadline,
@@ -86,7 +87,7 @@ export function act(rec: LeagueRecord, action: Action, role: Role, now: number):
       const known = (id: string) => rec.snapshot.members.some((m) => m.id === id && !m.tracker);
       if (!known(action.memberId) || !known(action.byId)) throw new ActionError("That person isn't in this league.");
       const week = currentWeek(rec);
-      if (week && !gameOf(week, action.memberId)) throw new ActionError("They have a bye this week.");
+      if (week && !gameOf(week, action.memberId)) throw new ActionError(week.noGames ? "There are no games right now." : "They have a bye this week.");
       const covered = coveredBy(rec, action.memberId);
       const taps = rec.taps.filter((t) => !covered.includes(t.memberId));
       return { ...rec, taps: [...taps, { memberId: action.memberId, byId: action.byId, at: now }] };
@@ -123,7 +124,9 @@ function requireCommissioner(role: Role) {
 
 /** Take in what the game just told us. */
 export function ingest(rec: LeagueRecord, snapshot: Snapshot): LeagueRecord {
-  if (snapshot.syncedAt < rec.snapshot.syncedAt) return rec;
+  if (snapshot.syncedAt < rec.snapshot.syncedAt)
+    // Older data adds nothing, except that updates have started failing.
+    return snapshot.syncFailed ? { ...rec, snapshot: { ...rec.snapshot, syncFailed: true } } : rec;
   if (snapshot.week.id === rec.snapshot.week.id) return { ...rec, snapshot };
   // The game caught up with "We advanced": taps and deadline already belong to this week.
   if (rec.advance) return { ...rec, snapshot, advance: null };

@@ -27,6 +27,8 @@ export interface Week {
   id: string;
   label: string;
   games: Game[];
+  /** A stage where nobody plays, such as the offseason. */
+  noGames?: boolean;
 }
 
 export interface Game {
@@ -85,6 +87,8 @@ export interface View {
   leagueName: string;
   weekKey: string;
   weekLabel: string;
+  /** Nobody plays at this stage; people only ready up. */
+  noGames: boolean;
   nextWeekLabel: string | null;
   /** The week was started by hand and the game has not caught up. */
   startedByHand: boolean;

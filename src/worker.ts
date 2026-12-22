@@ -1,8 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
+import { DynastyClient } from "cfb27-dynasty";
 import page from "../dist/app.html";
 import { demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
 import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
+import { fetchLeague, toSnapshot } from "./dynasty-api.ts";
 
 interface Env {
   LEAGUE: DurableObjectNamespace<League>;
@@ -10,40 +12,100 @@ interface Env {
   LEAGUE_CODE: string;
   /** Secret part of the commissioner's link. */
   COMMISH_CODE: string;
+  /** Without it, the page shows the made-up league. */
+  DYNASTY_API_KEY?: string;
+  /** The tracking account's name in the game, so it can be hidden. */
+  TRACKER_NAME?: string;
+  /** How often the chosen plan syncs. Default: once a day, the free plan. */
+  SYNC_MINUTES?: string;
+  /** Only for testing against a stand-in. */
+  DYNASTY_API_URL?: string;
 }
 
 type Result = { view: View } | { error: string };
 
-/** Holds the one league. Handles one request at a time, so taps can't overwrite each other. */
+interface Saved {
+  source: "demo" | "api";
+  /** When Dynasty API was last asked, whether or not it answered. */
+  askedAt: number;
+  rec: LeagueRecord;
+}
+
+/** Dynasty API only re-serves its last sync, so asking more often gains little. */
+const ASK_EVERY_MS = 2 * 60_000;
+
+/** Holds the one league. Storage calls run one request at a time, so taps can't overwrite each other. */
 export class League extends DurableObject<Env> {
-  private async read(): Promise<LeagueRecord> {
-    const saved = await this.ctx.storage.get<LeagueRecord>("league");
-    if (saved) return saved;
-    // Only a made-up league for now; the real one will be read from Dynasty API here.
-    const rec = newRecord(demoSnapshot(Date.now()));
-    await this.ctx.storage.put("league", rec);
-    return rec;
+  private client?: DynastyClient;
+  private asking?: Promise<string | null>;
+
+  private get source(): Saved["source"] {
+    return this.env.DYNASTY_API_KEY ? "api" : "demo";
+  }
+
+  private async saved(): Promise<Saved | undefined> {
+    const s = await this.ctx.storage.get<Saved>("league");
+    if (s?.source === this.source) return s;
+    if (this.source === "api") return undefined;
+    const now = Date.now();
+    const demo: Saved = { source: "demo", askedAt: now, rec: newRecord(demoSnapshot(now)) };
+    await this.ctx.storage.put("league", demo);
+    return demo;
+  }
+
+  /** Asks Dynasty API for news. Returns what went wrong, if anything. */
+  private async ask(): Promise<string | null> {
+    this.client ??= new DynastyClient({
+      apiKey: this.env.DYNASTY_API_KEY!, baseUrl: this.env.DYNASTY_API_URL, timeoutMs: 8000, maxRetries: 0,
+      fetch: (input, init) => fetch(input, init),
+    });
+    let update: (rec?: LeagueRecord) => LeagueRecord | undefined;
+    let problem: string | null = null;
+    try {
+      const snapshot = toSnapshot(await fetchLeague(this.client), {
+        trackerName: this.env.TRACKER_NAME ?? "",
+        syncEveryMs: (Number(this.env.SYNC_MINUTES) || 1440) * 60_000,
+      });
+      update = (rec) => (rec ? ingest(rec, snapshot) : newRecord(snapshot));
+    } catch (e) {
+      problem = e instanceof Error ? e.message : String(e);
+      console.error("Dynasty API:", problem);
+      update = (rec) => rec && { ...rec, snapshot: { ...rec.snapshot, syncFailed: true } };
+    }
+    // Read again only now: someone may have tapped while we were waiting.
+    const rec = update((await this.saved())?.rec);
+    if (rec) await this.ctx.storage.put("league", { source: "api", askedAt: Date.now(), rec } satisfies Saved);
+    return problem;
   }
 
   async view(role: Role): Promise<Result> {
-    return { view: buildView(await this.read(), role, Date.now()) };
+    let s = await this.saved();
+    if (this.source === "api" && (!s || Date.now() - s.askedAt > (this.env.DYNASTY_API_URL ? 500 : ASK_EVERY_MS))) {
+      // Everyone who opens the page at once shares one request.
+      this.asking ??= this.ask().finally(() => (this.asking = undefined));
+      await this.asking;
+      s = await this.saved();
+    }
+    if (!s) return { error: "The league isn't connected yet. Try again in a few minutes." };
+    return { view: buildView(s.rec, role, Date.now()) };
   }
 
   async act(action: Action | { type: "simulate"; what: string }, role: Role): Promise<Result> {
-    const rec = await this.read();
+    const s = await this.saved();
+    if (!s) return { error: "The league isn't connected yet. Try again in a few minutes." };
     const now = Date.now();
-    let next: LeagueRecord;
+    let rec: LeagueRecord;
     try {
-      next =
-        action?.type !== "simulate" ? act(rec, action as Action, role, now)
-        : action.what === "outage" ? { ...rec, snapshot: { ...rec.snapshot, syncFailed: true } }
-        : ingest(rec, nextDemoSnapshot(rec, now));
+      rec =
+        action?.type !== "simulate" || s.source !== "demo" ? act(s.rec, action as Action, role, now)
+        : action.what === "outage" ? { ...s.rec, snapshot: { ...s.rec.snapshot, syncFailed: true } }
+        : ingest(s.rec, nextDemoSnapshot(s.rec, now));
     } catch (e) {
       if (e instanceof ActionError) return { error: e.message };
       throw e;
     }
-    await this.ctx.storage.put("league", next);
-    return { view: buildView(next, role, now) };
+    await this.ctx.storage.put("league", { ...s, rec } satisfies Saved);
+    return { view: buildView(rec, role, now) };
   }
 }
 
@@ -72,7 +134,7 @@ export default {
       return new Response("Page not found. Ask your commissioner for the league link.", { status: 404, headers: HEADERS });
 
     if (path === "" && req.method === "GET")
-      return new Response(page.replace("<html ", "<html data-demo "), {
+      return new Response(env.DYNASTY_API_KEY ? page : page.replace("<html ", "<html data-demo "), {
         headers: {
           ...HEADERS,
           "content-type": "text/html; charset=utf-8",
@@ -82,7 +144,10 @@ export default {
       });
 
     const league = env.LEAGUE.get(env.LEAGUE.idFromName("league"));
-    if (path === "view" && req.method === "GET") return json(((await league.view(role)) as { view: View }).view);
+    if (path === "view" && req.method === "GET") {
+      const result = (await league.view(role)) as Result;
+      return "error" in result ? json(result, 503) : json(result.view);
+    }
     if (path === "act" && req.method === "POST") {
       // Requiring JSON stops other sites from posting here with a plain form.
       if (!req.headers.get("content-type")?.startsWith("application/json")) return json({ error: "Expected JSON." }, 415);

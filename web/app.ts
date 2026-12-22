@@ -108,7 +108,7 @@ export function mountApp(backend: Backend) {
   // -- Drawing ---------------------------------------------------------------
   function drawRow(r: Row) {
     const li = el("li");
-    const matchup = r.opponent ? `${r.team} ${r.opponent}` : `${r.team}, ${r.status === "not_played" ? "opponent not known yet" : "bye week"}`;
+    const matchup = view!.noGames ? r.team : r.opponent ? `${r.team} ${r.opponent}` : `${r.team}, ${r.status === "not_played" ? "opponent not known yet" : "bye week"}`;
     li.append(el("strong", r.name), el("small", r.markedBy ? `${matchup}. Marked played by ${r.markedBy}` : matchup));
     if (r.status === "not_played" || r.markedBy) {
       const undo = !!r.markedBy;
@@ -151,6 +151,7 @@ export function mountApp(backend: Backend) {
     $("summary").textContent =
       ready === counted.length ? "Everyone is ready to advance"
       : toPlay ? `${toPlay} still to play, ${ready} of ${counted.length} ready`
+      : v.noGames ? `${ready} of ${counted.length} ready`
       : `All games played, ${ready} of ${counted.length} ready`;
 
     const byhand = $("byhand");
@@ -172,7 +173,7 @@ export function mountApp(backend: Backend) {
     if (focused?.startsWith("row-")) $(focused)?.focus();
 
     const played = $<HTMLButtonElement>("played");
-    played.textContent = who?.markedBy ? "Undo: I haven't played" : who && who.status !== "not_played" ? (who.status === "bye" ? "You have a bye" : "You're all set") : "I played my game";
+    played.textContent = who?.markedBy ? "Undo: I haven't played" : who && who.status !== "not_played" ? (v.noGames ? "No games right now" : who.status === "bye" ? "You have a bye" : "You're all set") : "I played my game";
     played.disabled = !!who && who.status !== "not_played" && !who.markedBy;
 
     $("commish").hidden = v.role !== "commissioner";

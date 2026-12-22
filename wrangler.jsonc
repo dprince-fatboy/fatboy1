@@ -2,6 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "dynasty-week-tracker",
   "main": "src/worker.ts",
+  // Keep settings typed into the Cloudflare dashboard when deploying.
+  "keep_vars": true,
   "compatibility_date": "2026-12-01",
   "rules": [{ "type": "Text", "globs": ["**/*.html"] }],
   "durable_objects": { "bindings": [{ "name": "LEAGUE", "class_name": "League" }] },

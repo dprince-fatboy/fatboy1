@@ -3,9 +3,10 @@
 A phone page that shows who in our College Football 27 online dynasty has
 played this week, who still needs to ready up, and when we advance.
 
-**Right now it runs on a made-up league.** It is not connected to a real
-dynasty yet. See the [design](docs/superpowers/specs/2026-12-22-dynasty-week-tracker-design.md)
-for what comes next.
+It shows a made-up league until a Dynasty API key is added. To put it online,
+follow the [setup steps](docs/setup.md). The connection has only been tested
+against a stand-in, not a real dynasty. Background is in the
+[design](docs/superpowers/specs/2026-12-22-dynasty-week-tracker-design.md).
 
 ## Try it on a computer
 
@@ -34,5 +35,6 @@ Run `npm run dev`, then open `/l/<LEAGUE_CODE>` for the league page or
 
 - `src/core/league.ts`: every rule about who counts as played, ready or waiting
 - `src/core/demo.ts`: the made-up league
+- `src/dynasty-api.ts`: turns Dynasty API data into what the page needs
 - `src/worker.ts`: the server
 - `web/`: the page

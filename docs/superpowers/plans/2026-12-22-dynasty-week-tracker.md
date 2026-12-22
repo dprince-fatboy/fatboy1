@@ -64,7 +64,14 @@ Wrong codes get 404. Every response is `noindex`.
 - [x] Run under `wrangler dev`, drive with a browser: two phones tapping at
       once, commissioner actions refused on the league link, commit
 
-## Later, after the free trial starts
+### Task 5: Dynasty API connection (`src/dynasty-api.ts`, `src/worker.ts`)
 
-Dynasty API adapter that produces a `Snapshot`; typed-in league for running
-without the API.
+`fetchLeague(client): Promise<ApiData>`, `toSnapshot(data, opts): Snapshot`.
+Unknown week formats are errors, not guesses.
+
+- [x] Tests, implement, run the server against a stand-in API, commit
+
+## Later
+
+Confirm field formats against the real league. Typed-in league for running
+without the API (rule 5 in the spec) is not built.

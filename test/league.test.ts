@@ -186,3 +186,15 @@ describe("reminder", () => {
     expect(reminderText(buildView(rec, "player", T), null)).toBe("Week 6: everyone is ready to advance.");
   });
 });
+
+it("in a stage with no games, people only need to ready up", () => {
+  const rec = newRecord(snap({ week: { id: "off", label: "Offseason", games: [], noGames: true }, nextWeek: null }));
+  expect(buildView(rec, "player", T)).toMatchObject({ noGames: true });
+  expect(status(rec, "a").status).toBe("bye");
+  expect(() => mark(rec, "a")).toThrow(/no games/);
+});
+
+it("keeps newer data but warns when an older, failed sync comes in", () => {
+  const rec = ingest(newRecord(snap()), snap({ syncedAt: T - 1, syncFailed: true }));
+  expect(rec.snapshot).toMatchObject({ syncedAt: T, syncFailed: true });
+});
