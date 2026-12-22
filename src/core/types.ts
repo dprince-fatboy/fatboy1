@@ -21,6 +21,8 @@ export interface Member {
   autopilot: boolean;
   /** The syncing service's own account. Never shown. */
   tracker: boolean;
+  /** What the source said about this week's game, word for word. */
+  sourceNote?: string;
 }
 
 export interface Week {
@@ -81,6 +83,8 @@ export interface Row {
   result: string | null;
   /** Who tapped, when the status comes from a tap. */
   markedBy: string | null;
+  /** The source's own words, for the commissioner to check a wrong status against. */
+  sourceNote: string | null;
 }
 
 export interface View {

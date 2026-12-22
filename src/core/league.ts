@@ -34,7 +34,7 @@ function tapFor(rec: LeagueRecord, memberId: string) {
   return rec.taps.find((t) => ids.includes(t.memberId) && (rec.advance || t.at > rec.snapshot.syncedAt));
 }
 
-function rowFor(rec: LeagueRecord, m: Member): Row {
+function rowFor(rec: LeagueRecord, m: Member, role: Role): Row {
   const week = currentWeek(rec);
   const game = gameOf(week, m.id);
   const side = game && sideOf(game, m.id);
@@ -58,6 +58,7 @@ function rowFor(rec: LeagueRecord, m: Member): Row {
     id: m.id, name: m.name, team: m.team, status, result,
     opponent: side ? `${side.home ? "vs" : "at"} ${side.other.team}` : null,
     markedBy: status === "played" && tap ? (rec.snapshot.members.find((x) => x.id === tap.byId)?.name ?? null) : null,
+    sourceNote: role === "commissioner" ? (m.sourceNote ?? null) : null,
   };
 }
 
@@ -74,7 +75,7 @@ export function buildView(rec: LeagueRecord, role: Role, now: number): View {
     syncedAt: s.syncedAt,
     freshness: s.syncFailed ? "failed" : now - s.syncedAt > 2 * s.syncEveryMs ? "stale" : "ok",
     role,
-    rows: s.members.filter((m) => !m.tracker).map((m) => rowFor(rec, m)),
+    rows: s.members.filter((m) => !m.tracker).map((m) => rowFor(rec, m, role)),
   };
 }
 

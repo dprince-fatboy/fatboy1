@@ -48,6 +48,9 @@ section h2 { font: 800 28px/1 var(--display); margin-bottom: 10px; }
 section p { margin-bottom: 12px; }
 label { display: block; font-weight: 600; margin-bottom: 6px; }
 form { margin-bottom: 16px; }
+details { margin-top: 16px; }
+summary { cursor: pointer; font-weight: 600; min-height: 44px; padding-block: 10px; }
+#source-list { font-size: 15px; overflow-wrap: anywhere; }
 
 .line { display: flex; flex-wrap: wrap; gap: 10px; }
 button, input { font: 600 16px/1.2 var(--body); min-height: 44px; border-radius: 6px; padding: 8px 14px; }

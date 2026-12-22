@@ -109,7 +109,8 @@ export function mountApp(backend: Backend) {
   function drawRow(r: Row) {
     const li = el("li");
     const matchup = view!.noGames ? r.team : r.opponent ? `${r.team} ${r.opponent}` : `${r.team}, ${r.status === "not_played" ? "opponent not known yet" : "bye week"}`;
-    li.append(el("strong", r.name), el("small", r.markedBy ? `${matchup}. Marked played by ${r.markedBy}` : matchup));
+    const detail = r.markedBy ? `. Marked played by ${r.markedBy}` : r.status === "ready" && r.opponent && !r.result ? ". No score yet" : "";
+    li.append(el("strong", r.name), el("small", matchup + detail));
     if (r.status === "not_played" || r.markedBy) {
       const undo = !!r.markedBy;
       const b = el("button", undo ? "Undo" : "Mark played", { type: "button", className: "plain", id: `row-${r.id}` });
@@ -176,6 +177,9 @@ export function mountApp(backend: Backend) {
     played.textContent = who?.markedBy ? "Undo: I haven't played" : who && who.status !== "not_played" ? (v.noGames ? "No games right now" : who.status === "bye" ? "You have a bye" : "You're all set") : "I played my game";
     played.disabled = !!who && who.status !== "not_played" && !who.markedBy;
 
+    const notes = v.rows.filter((r) => r.sourceNote);
+    $("source").hidden = !notes.length;
+    $("source-list").replaceChildren(...notes.map((r) => el("p", `${r.name}: ${r.sourceNote}`)));
     $("commish").hidden = v.role !== "commissioner";
     $("advance").hidden = v.startedByHand;
     $("advance").textContent = `We advanced to ${v.nextWeekLabel ?? "the next week"}`;

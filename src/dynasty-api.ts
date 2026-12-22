@@ -58,6 +58,13 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
     games,
     ...(!games.length && { noGames: true }),
   };
+  // Kept word for word until we know how these fields read in a real league.
+  const noteFor = (m: ApiMember) => {
+    const g = d.games.find((x) => x.season === period.season && weekName(x.displayed_week) === name
+      && (x.home.user_id === m.user_id || x.away.user_id === m.user_id));
+    const schedule = g ? `played ${g.played ? "yes" : "no"}, score ${g.away.score}-${g.home.score}, result "${g.result}"` : "no game";
+    return `Schedule: ${schedule}. Member list: result "${m.game_result}", opponent "${m.opponent}", autopilot "${m.auto_pilot}"`;
+  };
   const following = n === undefined ? [] : gamesIn(`wk ${Number(n) + 1}`);
   const tracker = opts.trackerName.trim().toLowerCase();
   const syncFailed = league.status !== "active" || /fail|error/i.test(league.last_sync_status);
@@ -73,6 +80,7 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
     members: d.members.map((m) => ({
       id: String(m.user_id), name: m.user_name, team: m.team_name, ready: m.ready_to_advance,
       autopilot: isAutopilot(m.auto_pilot), tracker: !!tracker && m.user_name.trim().toLowerCase() === tracker,
+      sourceNote: noteFor(m),
     })),
     week,
     nextWeek: following.length ? { id: `${period.id}+1`, label: `Week ${Number(n) + 1}`, games: following } : null,

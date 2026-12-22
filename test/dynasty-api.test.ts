@@ -1,5 +1,6 @@
 import type { Game, League, Member } from "cfb27-dynasty";
 import { expect, it } from "vitest";
+import { buildView, newRecord } from "../src/core/league.ts";
 import { toSnapshot } from "../src/dynasty-api.ts";
 
 const ISO = "2026-12-22T12:00:00Z";
@@ -59,4 +60,10 @@ it("flags failed syncs, and says so before the first one", () => {
   expect(map({ league: league(undefined, { status: "needs_sync_account" }) }).syncFailed).toBe(true);
   expect(map({ league: league(undefined, { last_sync_status: "failed" }) }).syncFailed).toBe(true);
   expect(() => map({ league: league(undefined, { last_sync_at: null }) })).toThrow(/first update/);
+});
+
+it("passes on what the game said, to the commissioner only", () => {
+  const rec = newRecord(map({ members: [member(1, { ready_to_advance: true, game_result: "W 35-21", opponent: "Iowa" })], games: [game("6", 1, -1)] }));
+  expect(buildView(rec, "commissioner", 0).rows[0]).toMatchObject({ status: "ready", result: null, sourceNote: expect.stringMatching(/played no.*result "W 35-21"/) });
+  expect(buildView(rec, "player", 0).rows[0].sourceNote).toBeNull();
 });
