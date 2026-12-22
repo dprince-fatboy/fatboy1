@@ -13,6 +13,8 @@ export interface Backend {
   info(): Promise<LeagueInfo>;
   /** Everything on the Recruiting tab. */
   recruiting(): Promise<RecruitingInfo>;
+  /** One raw box score, for the commissioner to pass on. */
+  boxScoreSample?(): Promise<string>;
   /** Everything on the Stats tab. */
   players(): Promise<PlayersInfo>;
   act(action: Action | DemoAction): Promise<View>;
@@ -391,6 +393,26 @@ export function mountApp(backend: Backend) {
     }
     openSheet(`${name}, ${info.season}`, games.length ? table : el("p", "No games on the schedule yet."));
   }
+
+  const sample = $<HTMLButtonElement>("sample");
+  sample.hidden = !backend.boxScoreSample;
+  sample.onclick = async () => {
+    sample.disabled = true;
+    const text = await backend.boxScoreSample!().catch((e) => (e instanceof Error ? e.message : String(e)));
+    sample.disabled = false;
+    const box = el("textarea", text, { readOnly: true, rows: 8 });
+    box.setAttribute("aria-label", "Box score sample");
+    const copy = el("button", "Copy", { type: "button" });
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        copy.textContent = "Copied";
+      } catch {
+        box.select();
+      }
+    };
+    openDialog("Box score sample", [box, copy], "Close");
+  };
 
   // -- Controls --------------------------------------------------------------
   $("me").onclick = () => view && askWho();

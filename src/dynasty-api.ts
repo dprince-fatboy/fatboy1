@@ -315,3 +315,30 @@ export function toPlayers(d: ApiPlayers, teamKeys: Map<number, string>): Players
   // Before anyone has played there are no stats to recognise, which isn't a problem.
   return { heisman, leaders: { asOf: asOf(d.stats.period), boards, unmatched: missing.length && sent.length ? { boards: missing, sent } : null } };
 }
+
+const SAMPLE_CHARS = 14_000;
+
+/**
+ * One real box score as text, for working out its layout: Dynasty API doesn't
+ * document it. Lists are shortened only as much as needed to fit in a message.
+ */
+export async function boxScoreSample(client: DynastyClient): Promise<string> {
+  const games = (await client.listSchedule({ user_games: true })).data ?? [];
+  const played = games.filter((g) => g.played);
+  const newest = played.filter((g) => g.has_box_score).sort((x, y) => y.season - x.season || y.week - x.week)[0];
+  if (!newest) return `No box scores yet. User games played: ${played.length}.`;
+  const g = (await client.getGame(newest.key, { season: newest.season })).data;
+  const head = `${g.away.team} ${g.away.score} at ${g.home.team} ${g.home.score}, team keys ${g.away.team_key} and ${g.home.team_key}\n`;
+  if (!g.box_score) return `${head}Listed as having a box score, but none was sent.`;
+  return head + shorten(g.box_score, SAMPLE_CHARS);
+}
+
+export function shorten(value: unknown, max: number): string {
+  let text = "";
+  for (const keep of [Infinity, 40, 20, 10, 5, 2, 1]) {
+    text = JSON.stringify(value, (_, v) =>
+      Array.isArray(v) && v.length > keep ? [...v.slice(0, keep), `(${v.length - keep} more)`] : v);
+    if (text.length <= max) return text;
+  }
+  return `${text.slice(0, max)} (cut short)`;
+}

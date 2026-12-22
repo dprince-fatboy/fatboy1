@@ -22,6 +22,7 @@ async function call<T = View>(path: string, init?: RequestInit): Promise<T> {
 const backend: Backend = {
   load: () => call("view"),
   info: () => call<LeagueInfo>("info"),
+  boxScoreSample: async () => (await call<{ text: string }>("box-score-sample")).text,
   players: () => call<PlayersInfo>("players"),
   recruiting: () => call<RecruitingInfo>("recruiting"),
   act: (action) => call("act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(action) }),

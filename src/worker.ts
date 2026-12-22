@@ -7,7 +7,7 @@ import { buildPlayers, type PlayersInfo } from "./core/players.ts";
 import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
 import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
-import { fetchLeague, fetchPlayers, fetchRecruiting, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
+import { boxScoreSample, fetchLeague, fetchPlayers, fetchRecruiting, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
 
 interface Env {
   LEAGUE: DurableObjectNamespace<League>;
@@ -170,6 +170,17 @@ export class League extends DurableObject<Env> {
     return { page: buildPlayers(s.rec, data, role) };
   }
 
+  /** For the commissioner to send to whoever is building the box score screen. */
+  async boxScoreSample(): Promise<Page<{ text: string }>> {
+    const s = await this.saved();
+    if (s?.source !== "api") return { page: { text: "The sample league has no box scores." } };
+    try {
+      return { page: { text: await boxScoreSample(this.api()) } };
+    } catch (e) {
+      return { error: `Couldn't get a box score. Reason: ${e instanceof Error ? e.message : e}` };
+    }
+  }
+
   /** User ids by the team they coach. */
   private async teamKeys(): Promise<Map<number, string>> {
     const members = await this.api().listMembers();
@@ -263,6 +274,10 @@ export default {
     }
     if ((path === "info" || path === "recruiting" || path === "players") && req.method === "GET") {
       const result = (await (path === "info" ? league.info() : league[path](role))) as Page<unknown>;
+      return "error" in result ? json(result, 503) : json(result.page);
+    }
+    if (path === "box-score-sample" && role === "commissioner" && req.method === "GET") {
+      const result = (await league.boxScoreSample()) as Page<{ text: string }>;
       return "error" in result ? json(result, 503) : json(result.page);
     }
     if (path === "act" && req.method === "POST") {
