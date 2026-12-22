@@ -1,4 +1,6 @@
 // The League tab: standings, next week, head-to-head and each user's season.
+import { powerRankings, type PowerInfo } from "./power.ts";
+import { buildWaits, type WaitInfo, type WaitLog } from "./waits.ts";
 import type { LeagueRecord, Member, Side } from "./types.ts";
 
 export interface LeagueData {
@@ -50,6 +52,10 @@ export interface LeagueInfo {
   /** null when next week's schedule isn't known. */
   next: { label: string; games: { away: string; home: string; users: boolean }[]; byes: string[] } | null;
   standings: Standing[];
+  /** null until a week has finished. */
+  power: PowerInfo | null;
+  /** null until the first update has been noted. */
+  waits: WaitInfo | null;
   rivalries: Rivalry[];
   /** The earliest season head-to-head covers. */
   since: number | null;
@@ -59,7 +65,7 @@ export interface LeagueInfo {
   schedules: Record<string, { label: string; opponent: string; result: string | null; box: string | null }[]>;
 }
 
-export function buildInfo(rec: LeagueRecord, data: LeagueData): LeagueInfo {
+export function buildInfo(rec: LeagueRecord, data: LeagueData, log?: WaitLog): LeagueInfo {
   const members = rec.snapshot.members.filter((m) => !m.tracker);
   const byId = new Map(members.map((m) => [m.id, m]));
   const user = (s: Side) => (s.memberId === null ? undefined : byId.get(s.memberId));
@@ -84,6 +90,8 @@ export function buildInfo(rec: LeagueRecord, data: LeagueData): LeagueInfo {
         record: s.record, confRecord: s.confRecord, conference: s.conference,
         rank: s.rank >= 1 && s.rank <= 25 ? s.rank : null,
       })),
+    power: powerRankings(members, data),
+    waits: buildWaits(members, log),
     rivalries: rivalries(data, user),
     since: data.seasons.length ? Math.min(...data.seasons.map((s) => s.season)) : null,
     missing: data.missing ?? [],

@@ -96,7 +96,7 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
   const ids = new Set(d.members.map((m) => m.user_id));
   const side = (s: ApiGame["home"]) => ({
     team: s.team, memberId: ids.has(s.user_id) ? String(s.user_id) : null, score: s.score,
-    ...(s.rank_at_game && s.rank_at_game <= 25 && { rank: s.rank_at_game }),
+    ...rankOf(s),
   });
   const season = d.games.filter((g) => g.season === period.season);
   const gamesIn = (index: number): Game[] =>
@@ -149,8 +149,10 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
 }
 
 /** Trimmed for storage. Keeps every user's id, including people who have since left. */
+const rankOf = (s: ApiGame["home"]) => (s.rank_at_game && s.rank_at_game <= 25 ? { rank: s.rank_at_game } : {});
+
 export function toSeason(games: ApiGame[], season: number, label: (g: ApiGame) => string = (g) => g.displayed_week): SeasonGame[] {
-  const side = (s: ApiGame["home"]) => ({ team: s.team, memberId: s.user_id < 0 ? null : String(s.user_id), score: s.score });
+  const side = (s: ApiGame["home"]) => ({ team: s.team, memberId: s.user_id < 0 ? null : String(s.user_id), score: s.score, ...rankOf(s) });
   return games.filter((g) => g.season === season)
     .map((g) => ({ week: g.week, label: label(g), home: side(g.home), away: side(g.away), played: g.played, ...boxId(g) }));
 }

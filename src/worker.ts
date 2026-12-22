@@ -4,7 +4,7 @@ import page from "../dist/app.html";
 import icon180 from "../web/icons/icon-180.png";
 import icon192 from "../web/icons/icon-192.png";
 import icon512 from "../web/icons/icon-512.png";
-import { demoBox, demoHistory, demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
+import { demoBox, demoHistory, demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, demoWaits, nextDemoSnapshot } from "./core/demo.ts";
 import type { BoxScore } from "./core/box.ts";
 import { buildHistory, type HistoryInfo } from "./core/history.ts";
 import { buildInfo, type LeagueData, type LeagueInfo } from "./core/info.ts";
@@ -12,6 +12,7 @@ import { buildPlayers, type PlayersInfo } from "./core/players.ts";
 import { planPost, recapDue, type PostState } from "./core/posts.ts";
 import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
+import { noteWaits, type WaitLog } from "./core/waits.ts";
 import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
 import { fetchBox, fetchHistory, fetchLeague, fetchPlayers, fetchRecruiting, fetchTopPlayers, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
 
@@ -104,7 +105,11 @@ export class League extends DurableObject<Env> {
     }
     // Read again only now: someone may have tapped while we were waiting.
     const rec = update((await this.saved())?.rec);
-    if (rec) await this.ctx.storage.put("league", { source: "api", askedAt: Date.now(), rec } satisfies Saved);
+    if (rec) {
+      await this.ctx.storage.put("league", { source: "api", askedAt: Date.now(), rec } satisfies Saved);
+      const waits = noteWaits(await this.ctx.storage.get<WaitLog>("waits"), rec.snapshot);
+      if (waits) await this.ctx.storage.put("waits", waits);
+    }
     return problem;
   }
 
@@ -147,11 +152,12 @@ export class League extends DurableObject<Env> {
   /** Runs every few minutes: checks the game and posts anything new. */
   async tick(): Promise<void> {
     const url = this.webhook();
-    if (!url || this.source !== "api" || this.posting) return;
+    if (this.source !== "api" || this.posting) return;
     this.posting = true;
     try {
+      // Asked even without Discord, so the page notices when each user finishes.
       const s = await this.fresh();
-      if (!s) return;
+      if (!s || !url) return;
       const state = await this.ctx.storage.get<PostState>("posts");
       const now = Date.now();
       const recap = recapDue(s.rec, state, now);
@@ -221,10 +227,10 @@ export class League extends DurableObject<Env> {
   async info(): Promise<Page<LeagueInfo>> {
     const s = await this.saved();
     if (!s) return { error: NOT_CONNECTED };
-    if (s.source === "demo") return { page: buildInfo(s.rec, demoLeagueData(s.rec)) };
-    const data = await this.perUpdate("league-v2", s.rec.snapshot.syncedAt, () => this.askLeagueData());
+    if (s.source === "demo") return { page: buildInfo(s.rec, demoLeagueData(s.rec), demoWaits(s.rec)) };
+    const data = await this.perUpdate("league-v3", s.rec.snapshot.syncedAt, () => this.askLeagueData());
     if (!data) return { error: "Standings and schedules aren't available right now. Try again in a few minutes." };
-    return { page: buildInfo(s.rec, data) };
+    return { page: buildInfo(s.rec, data, await this.ctx.storage.get<WaitLog>("waits")) };
   }
 
   async recruiting(role: Role): Promise<Page<RecruitingInfo>> {

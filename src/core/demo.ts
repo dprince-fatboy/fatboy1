@@ -5,6 +5,7 @@ import { readBox, type BoxScore, type RawBox } from "./box.ts";
 import type { HistoryData, HistoryItem } from "./history.ts";
 import type { LeagueData, SeasonGame } from "./info.ts";
 import { BOARDS, type PlayersData } from "./players.ts";
+import type { WaitLog } from "./waits.ts";
 import type { Commit, NewsItem, RecruitingData } from "./recruiting.ts";
 
 const MIN = 60_000;
@@ -86,13 +87,28 @@ export function nextDemoSnapshot(rec: LeagueRecord, now: number): Snapshot {
   };
 }
 
+const cpuRanks: Record<string, number> = { Clemson: 6, Iowa: 14, Florida: 21 };
+const ranked = (s: Game["home"]) => (cpuRanks[s.team] ? { ...s, rank: cpuRanks[s.team] } : s);
+
+/** Who finished last in each week so far. */
+export function demoWaits(rec: LeagueRecord): WaitLog {
+  const now = Number(rec.snapshot.week.id);
+  // The usual suspects.
+  const slow = [5, 2, 0].map(id);
+  const weeks = Array.from({ length: now - 1 }, (_, i) => {
+    const playing = schedule(i + 1).games.flatMap((g) => [g.away.memberId, g.home.memberId]).filter((x) => x !== null);
+    return { label: `Week ${i + 1}`, playing, last: slow.slice(i % 2).filter((x) => playing.includes(x)).slice(0, 1) };
+  });
+  return { since: "Week 1", weeks, open: { id: String(now), label: `Week ${now}`, playing: [], done: {}, seenAt: 0 } };
+}
+
 /** Standings and past seasons that agree with whatever week the made-up league is on. */
 export function demoLeagueData(rec: LeagueRecord): LeagueData {
   const now = Number(rec.snapshot.week.id);
   const weekOf = (n: number, season: number): SeasonGame[] =>
     (season === 2027 && n === now ? rec.snapshot.week.games
       : schedule(n).games.map((g, i) => (season < 2027 || n < now ? play(g, n * (season - 2020) + i) : g)))
-      .map((g, i) => ({ ...g, box: `${season}-${n * 10 + i}`, week: n, label: `Week ${n}`, ...(season === 2027 && n === now && { current: true }) }));
+      .map((g, i) => ({ ...g, home: ranked(g.home), away: ranked(g.away), box: `${season}-${n * 10 + i}`, week: n, label: `Week ${n}`, ...(season === 2027 && n === now && { current: true }) }));
   const seasonOf = (season: number) => ({ season, games: Array.from({ length: Math.max(12, now) }, (_, i) => weekOf(i + 1, season)).flat() });
   const seasons = [2027, 2026, 2025].map(seasonOf);
   const conferences = ["SEC", "Big Ten", "ACC", "Big Ten", "Big 12", "SEC", "Big Ten", "SEC"];

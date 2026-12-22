@@ -446,6 +446,34 @@ export function mountApp(backend: Backend) {
       out.push(table);
     } else out.push(el("p", "Standings will show once the season has started."));
 
+    out.push(el("h2", "Power rankings"));
+    if (info.power) {
+      out.push(el("p", `${info.power.through ? `Through ${info.power.through}. ` : ""}Half is record, a quarter is winning margin and a quarter is who they've beaten.`));
+      const ol = el("ul");
+      info.power.rows.forEach((r, i) => {
+        const li = el("li"), who = el("span", `${i + 1}. ${r.name}`, { className: "lead race" });
+        const trend = r.moved === null ? "" : r.moved > 0 ? `Up ${r.moved}` : r.moved < 0 ? `Down ${-r.moved}` : "Same spot";
+        who.append(el("small", [r.team, trend].filter(Boolean).join(". ")), el("small", r.why));
+        li.append(who, el("span", String(r.score), { className: "series" }));
+        ol.append(li);
+      });
+      out.push(ol);
+    } else out.push(el("p", "These start once the first week is finished."));
+
+    out.push(el("h2", "Who's holding us up"));
+    const { waits } = info;
+    if (waits?.rows.length) {
+      out.push(el("p", `Weeks each user was the last to play, since ${waits.since}. Byes and autopilot don't count.`));
+      if (waits.latest) out.push(el("p", `Last to play in ${waits.latest}.`));
+      const ul = el("ul");
+      for (const r of waits.rows) {
+        const li = el("li");
+        li.append(el("span", r.name, { className: "lead race" }), el("span", `${r.last} of ${r.of}`, { className: "series" }));
+        ul.append(li);
+      }
+      out.push(ul);
+    } else out.push(el("p", "The page has started keeping track. The first answer comes when this week is finished."));
+
     out.push(el("h2", "Head to head"));
     if (info.missing.length) out.push(el("p", `${info.missing.join(", ")} couldn't be loaded, so some games may be missing.`));
     if (info.rivalries.length) {
