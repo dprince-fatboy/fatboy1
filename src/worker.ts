@@ -12,6 +12,9 @@ import { buildPlayers, type PlayersInfo } from "./core/players.ts";
 import { planPost, recapDue, type PostState } from "./core/posts.ts";
 import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
+import { ALERTS, planAlerts, type Alert, type AlertKind, type AlertState } from "./core/alerts.ts";
+import { newPushKeys, senderToken, sendPush, validSubscription, type PushKeys, type Sent, type Subscription } from "./push.ts";
+import { SERVICE_WORKER } from "./sw.ts";
 import { noteWaits, type WaitLog } from "./core/waits.ts";
 import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
 import { fetchBox, fetchHistory, fetchLeague, fetchPlayers, fetchRecruiting, fetchTopPlayers, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
@@ -42,6 +45,21 @@ interface Saved {
   askedAt: number;
   rec: LeagueRecord;
 }
+
+/** One phone with notifications on. */
+interface Phone {
+  sub: Subscription;
+  memberId: string;
+  wants: AlertKind[];
+  /** Fingerprint of the link it signed up with, so changing a leaked code cuts it off. */
+  link: string;
+  /** The page's address without its secret part; push services ask who is sending. */
+  origin: string;
+}
+type PhoneAnswer = { phone: { memberId: string; wants: AlertKind[] } | null } | { error: string };
+const MAX_PHONES = 200;
+const fingerprint = async (s: string) =>
+  [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 type Page<T> = { page: T } | { error: string };
 
@@ -157,7 +175,10 @@ export class League extends DurableObject<Env> {
     try {
       // Asked even without Discord, so the page notices when each user finishes.
       const s = await this.fresh();
-      if (!s || !url) return;
+      if (!s) return;
+      // Trouble here must not hold up Discord.
+      await this.alert(s.rec).catch((e) => console.error("Notifications:", e));
+      if (!url) return;
       const state = await this.ctx.storage.get<PostState>("posts");
       const now = Date.now();
       const recap = recapDue(s.rec, state, now);
@@ -179,6 +200,86 @@ export class League extends DurableObject<Env> {
     } finally {
       this.posting = false;
     }
+  }
+
+  /** Tells each phone what its person asked to hear about. */
+  private async alert(rec: LeagueRecord): Promise<void> {
+    const state = await this.ctx.storage.get<AlertState>("alerts");
+    const plan = planAlerts(rec, state, Date.now());
+    // Saved first: a missed notification is better than the same one every five minutes.
+    if (JSON.stringify(plan.state) !== JSON.stringify(state)) await this.ctx.storage.put("alerts", plan.state);
+    if (!plan.alerts.length) return;
+    const links = await Promise.all([this.env.LEAGUE_CODE, this.env.COMMISH_CODE].map((c) => fingerprint(c)));
+    const phones = await this.ctx.storage.list<Phone>({ prefix: "phone:" });
+    await Promise.all([...phones].map(async ([key, phone]) => {
+      if (!links.includes(phone.link)) return void (await this.ctx.storage.delete(key));
+      for (const a of plan.alerts)
+        if (a.memberId === phone.memberId && phone.wants.includes(a.kind)) await this.push(key, phone, a);
+    }));
+  }
+
+  private async push(key: string, phone: Phone, { title, body, kind }: Omit<Alert, "memberId" | "kind"> & { kind: string }): Promise<Sent> {
+    const keys = await this.pushKeys();
+    const service = new URL(phone.sub.endpoint).origin;
+    // Apple asks for a new token no more than once an hour.
+    const kept = await this.ctx.storage.get<{ token: string; at: number }>(`push-token:${service}`);
+    let token = kept && Date.now() - kept.at < 6 * 3_600_000 ? kept.token : null;
+    if (!token) {
+      token = await senderToken(service, phone.origin, keys, Date.now());
+      await this.ctx.storage.put(`push-token:${service}`, { token, at: Date.now() });
+    }
+    const sent = await sendPush(phone.sub, { title, body, tag: kind }, token, keys.publicKey);
+    if (sent === "gone") await this.ctx.storage.delete(key);
+    else if (sent !== "ok") console.error("Notifications:", service, sent.problem);
+    return sent;
+  }
+
+  private async pushKeys(): Promise<PushKeys> {
+    const kept = await this.ctx.storage.get<PushKeys>("push-keys");
+    if (kept) return kept;
+    // Changing these would silently cut off every phone, so only ever make one set.
+    const made = await newPushKeys();
+    return this.ctx.storage.transaction(async (t) => {
+      const other = await t.get<PushKeys>("push-keys");
+      if (!other) await t.put("push-keys", made);
+      return other ?? made;
+    });
+  }
+
+  async pushKey(): Promise<string> {
+    return (await this.pushKeys()).publicKey;
+  }
+
+  /** Turning notifications on or off for one phone, and trying them out. */
+  async phone(req: unknown, code: string, origin: string): Promise<PhoneAnswer> {
+    const r = (req ?? {}) as { type?: string; endpoint?: unknown; subscription?: unknown; memberId?: unknown; wants?: unknown };
+    const s = await this.saved();
+    if (!s || s.source !== "api") return { error: "Notifications start once a real league is connected." };
+    if (r.type === "on") {
+      const sub = r.subscription;
+      if (!validSubscription(sub) && !(this.env.DYNASTY_API_URL && sub)) return { error: "This browser's notifications aren't supported. Try Chrome, or Safari on an iPhone." };
+      if (!s.rec.snapshot.members.some((m) => m.id === r.memberId && !m.tracker)) return { error: "That person isn't in this league." };
+      const { endpoint, keys: { p256dh, auth } } = sub as Subscription;
+      const key = `phone:${await fingerprint(endpoint)}`;
+      if (!(await this.ctx.storage.get(key)) && (await this.ctx.storage.list({ prefix: "phone:" })).size >= MAX_PHONES) return { error: "Too many phones have notifications on." };
+      const wants = (Object.keys(ALERTS) as AlertKind[]).filter((k) => Array.isArray(r.wants) && r.wants.includes(k));
+      const phone: Phone = { sub: { endpoint, keys: { p256dh, auth } }, memberId: r.memberId as string, wants, link: await fingerprint(code), origin };
+      await this.ctx.storage.put(key, phone);
+      return { phone: { memberId: phone.memberId, wants } };
+    }
+    const key = `phone:${await fingerprint(String(r.endpoint))}`;
+    if (r.type === "off") {
+      await this.ctx.storage.delete(key);
+      return { phone: null };
+    }
+    const phone = await this.ctx.storage.get<Phone>(key);
+    if (r.type === "test") {
+      if (!phone) return { error: "Notifications are off on this phone. Turn them on again." };
+      const sent = await this.push(key, phone, { title: "Notifications are on", body: `You'll hear about ${s.rec.snapshot.leagueName} here.`, kind: "test" });
+      if (sent === "gone") return { error: "This phone's sign-up has expired. Reload the page and turn notifications on again." };
+      if (sent !== "ok") return { error: `The test didn't go through. ${sent.problem}` };
+    }
+    return { phone: phone ? { memberId: phone.memberId, wants: phone.wants } : null };
   }
 
   private async send(url: string, content: string): Promise<string | null> {
@@ -391,7 +492,7 @@ export default {
           ...HEADERS,
           "content-type": "text/html; charset=utf-8",
           "content-security-policy":
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
         },
       });
 
@@ -399,7 +500,17 @@ export default {
       return new Response(ICONS[path], { headers: { ...HEADERS, "content-type": "image/png", "cache-control": "private, max-age=86400" } });
     if (path === "manifest.json" && req.method === "GET") return json(manifest(base, role));
 
+    if (path === "sw.js" && req.method === "GET")
+      // The page's address has no slash at the end, so the script has to be allowed to cover it.
+      return new Response(SERVICE_WORKER, { headers: { ...HEADERS, "content-type": "text/javascript; charset=utf-8", "service-worker-allowed": base } });
+
     const league = env.LEAGUE.get(env.LEAGUE.idFromName("league"));
+    if (path === "push-key" && req.method === "GET") return json({ key: await league.pushKey() });
+    if (path === "phone" && req.method === "POST") {
+      if (!req.headers.get("content-type")?.startsWith("application/json")) return json({ error: "Expected JSON." }, 415);
+      const result = (await league.phone(await req.json().catch(() => null), code, new URL(req.url).origin)) as PhoneAnswer;
+      return json(result, "error" in result ? 409 : 200);
+    }
     if (path === "view" && req.method === "GET") {
       const result = (await league.view(role)) as Result;
       return "error" in result ? json(result, 503) : json(result.view);

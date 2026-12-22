@@ -55,6 +55,12 @@ Posts final scores, new weeks, a recap of the week before with power rankings, a
 A "connected" post arrives within about 5 minutes. The commissioner page says
 whether posts are going through. To stop them, delete the webhook or the secret.
 
+## Optional: notifications on phones
+
+Nothing to set up. Each person turns them on under **Notifications** on the
+**This week** tab. iPhones need the page added to the home screen first.
+Changing a leaked code also turns off notifications for phones that used it.
+
 ## Part 3: check it before paying
 
 - Someone plays midweek without the league advancing. Does the page show it

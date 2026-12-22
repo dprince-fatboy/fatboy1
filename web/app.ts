@@ -5,6 +5,7 @@ import type { LeagueInfo } from "../src/core/info.ts";
 import type { StoryInfo } from "../src/core/power.ts";
 import type { PlayersInfo } from "../src/core/players.ts";
 import type { RecruitingInfo } from "../src/core/recruiting.ts";
+import { mountPhone, type PhoneBackend } from "./phone.ts";
 import type { Action, Row, Status, View } from "../src/core/types.ts";
 
 /** Actions for the made-up league only. */
@@ -23,6 +24,8 @@ export interface Backend {
   /** Everything on the Stats tab. */
   players(): Promise<PlayersInfo>;
   act(action: Action | DemoAction): Promise<View>;
+  /** Notifications on this phone; absent for a made-up league. */
+  phone?: PhoneBackend;
   /** Extra buttons to show for a made-up league. */
   demoButtons?: { label: string; run: () => Promise<View> }[];
 }
@@ -111,6 +114,7 @@ export function mountApp(backend: Backend) {
   let view: View | null = null;
   let busy = false;
   let drawn = "";
+  let phone: ReturnType<typeof mountPhone> | undefined;
 
   const meKey = () => `me:${view?.leagueName}`;
   // Kept in memory too, since some browsers block saved data.
@@ -199,6 +203,7 @@ export function mountApp(backend: Backend) {
     const key = JSON.stringify([view, who?.id]);
     if (key === drawn) return;
     drawn = key;
+    if (backend.phone) (phone ??= mountPhone($("phone"), backend.phone, me, askWho)).follow(who);
     const v = view;
 
     $("league").textContent = v.leagueName;

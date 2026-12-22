@@ -35,4 +35,10 @@ if (document.documentElement.dataset.demo !== undefined)
     { label: "Game sends an update", run: () => backend.act({ type: "simulate", what: "update" }) },
     { label: "Updates stop working", run: () => backend.act({ type: "simulate", what: "outage" }) },
   ];
+else
+  backend.phone = {
+    base,
+    key: async () => (await call<{ key: string }>("push-key")).key,
+    send: (req) => call("phone", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(req) }),
+  };
 mountApp(backend);
