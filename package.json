@@ -1,0 +1,21 @@
+{
+  "name": "dynasty-week-tracker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc && tsc -p web",
+    "dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@fontsource-variable/sofia-sans": "^5.3.1",
+    "@fontsource-variable/sofia-sans-extra-condensed": "^5.3.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.2"
+  }
+}

@@ -1,0 +1,28 @@
+// The real page: talks to the server that sent it.
+import type { View } from "../src/core/types.ts";
+import { mountApp, type Backend } from "./app.ts";
+
+const base = location.pathname.replace(/\/$/, "");
+
+async function call(path: string, init?: RequestInit): Promise<View> {
+  let res: Response;
+  try {
+    res = await fetch(`${base}/${path}`, init);
+  } catch {
+    throw new Error("Can't reach the league page. Check your connection and try again.");
+  }
+  const body = (await res.json().catch(() => null)) as (View & { error?: string }) | null;
+  if (!res.ok || !body) throw new Error(body?.error ?? "Something went wrong on the league page. Try again soon.");
+  return body;
+}
+
+const backend: Backend = {
+  load: () => call("view"),
+  act: (action) => call("act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(action) }),
+};
+if (document.documentElement.dataset.demo !== undefined)
+  backend.demoButtons = [
+    { label: "Game sends an update", run: () => backend.act({ type: "simulate", what: "update" }) },
+    { label: "Updates stop working", run: () => backend.act({ type: "simulate", what: "outage" }) },
+  ];
+mountApp(backend);

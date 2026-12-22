@@ -1,0 +1,96 @@
+/** What the game last told us. Replaced whole on every sync. */
+export interface Snapshot {
+  leagueName: string;
+  /** Epoch ms of the sync this came from. */
+  syncedAt: number;
+  /** How often syncs are expected; decides when the page warns. */
+  syncEveryMs: number;
+  /** The most recent sync attempt failed, so this is older data. */
+  syncFailed: boolean;
+  members: Member[];
+  week: Week;
+  /** Used to show matchups after "We advanced", before the game catches up. */
+  nextWeek: Week | null;
+}
+
+export interface Member {
+  id: string;
+  name: string;
+  team: string;
+  ready: boolean;
+  autopilot: boolean;
+  /** The syncing service's own account. Never shown. */
+  tracker: boolean;
+}
+
+export interface Week {
+  id: string;
+  label: string;
+  games: Game[];
+}
+
+export interface Game {
+  home: Side;
+  away: Side;
+  played: boolean;
+}
+
+export interface Side {
+  team: string;
+  /** null for a computer-controlled team. */
+  memberId: string | null;
+  score: number;
+}
+
+/** "I played my game", for the current week only. */
+export interface Tap {
+  memberId: string;
+  byId: string;
+  at: number;
+}
+
+export interface LeagueRecord {
+  snapshot: Snapshot;
+  taps: Tap[];
+  deadline: number | null;
+  /** Set by "We advanced" until a sync shows a new week. */
+  advance: { fromWeekId: string; previous: { taps: Tap[]; deadline: number | null } } | null;
+}
+
+export type Role = "player" | "commissioner";
+
+export type Action =
+  | { type: "mark"; weekKey: string; memberId: string; byId: string }
+  | { type: "unmark"; weekKey: string; memberId: string }
+  | { type: "setDeadline"; weekKey: string; at: number | null }
+  | { type: "advance"; weekKey: string }
+  | { type: "undoAdvance"; weekKey: string };
+
+export type Status = "not_played" | "played" | "bye" | "ready" | "autopilot";
+
+export interface Row {
+  id: string;
+  name: string;
+  team: string;
+  status: Status;
+  /** "vs Iowa" or "at Alabama"; null on a bye. */
+  opponent: string | null;
+  /** "W 41-10"; null until the game itself reports it. */
+  result: string | null;
+  /** Who tapped, when the status comes from a tap. */
+  markedBy: string | null;
+}
+
+export interface View {
+  leagueName: string;
+  weekKey: string;
+  weekLabel: string;
+  nextWeekLabel: string | null;
+  /** The week was started by hand and the game has not caught up. */
+  startedByHand: boolean;
+  deadline: number | null;
+  syncedAt: number;
+  freshness: "ok" | "stale" | "failed";
+  role: Role;
+  rows: Row[];
+}

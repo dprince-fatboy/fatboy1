@@ -1,0 +1,29 @@
+// The made-up league with no server: everything happens in this browser.
+import { demoSnapshot, nextDemoSnapshot } from "../src/core/demo.ts";
+import { act, buildView, ingest, newRecord } from "../src/core/league.ts";
+import type { LeagueRecord, Role } from "../src/core/types.ts";
+import { mountApp } from "./app.ts";
+
+const start = (): LeagueRecord => {
+  const due = new Date();
+  due.setDate(due.getDate() + 2);
+  due.setHours(21, 0, 0, 0);
+  return { ...newRecord(demoSnapshot(Date.now())), deadline: due.getTime() };
+};
+let rec = start();
+let role: Role = "player";
+const view = async () => buildView(rec, role, Date.now());
+
+mountApp({
+  load: view,
+  act: async (a) => {
+    if (a.type !== "simulate") rec = act(rec, a, role, Date.now());
+    return view();
+  },
+  demoButtons: [
+    { label: "Game sends an update", run: async () => { rec = ingest(rec, nextDemoSnapshot(rec, Date.now())); return view(); } },
+    { label: "Updates stop working", run: async () => { rec = { ...rec, snapshot: { ...rec.snapshot, syncFailed: true } }; return view(); } },
+    { label: "Switch commissioner view on or off", run: async () => { role = role === "player" ? "commissioner" : "player"; return view(); } },
+    { label: "Start over", run: async () => { rec = start(); return view(); } },
+  ],
+});

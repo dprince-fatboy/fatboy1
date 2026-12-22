@@ -1,1 +1,38 @@
-# fatboy1
+# Dynasty week tracker
+
+A phone page that shows who in our College Football 27 online dynasty has
+played this week, who still needs to ready up, and when we advance.
+
+**Right now it runs on a made-up league.** It is not connected to a real
+dynasty yet. See the [design](docs/superpowers/specs/2026-12-22-dynasty-week-tracker-design.md)
+for what comes next.
+
+## Try it on a computer
+
+Needs Node 22.
+
+```
+npm install
+npm run build        # then open dist/preview.html, no server needed
+```
+
+To run the real server locally, create a file called `.dev.vars`:
+
+```
+LEAGUE_CODE=any-16-or-more-characters
+COMMISH_CODE=a-different-16-or-more
+```
+
+Run `npm run dev`, then open `/l/<LEAGUE_CODE>` for the league page or
+`/c/<COMMISH_CODE>` for the commissioner page.
+
+## Checks
+
+`npm test` and `npm run typecheck`
+
+## Where things are
+
+- `src/core/league.ts`: every rule about who counts as played, ready or waiting
+- `src/core/demo.ts`: the made-up league
+- `src/worker.ts`: the server
+- `web/`: the page

@@ -1,0 +1,270 @@
+import { reminderText } from "../src/core/league.ts";
+import type { Action, Row, Status, View } from "../src/core/types.ts";
+
+/** Actions for the made-up league only. */
+export type DemoAction = { type: "simulate"; what: "update" | "outage" };
+
+export interface Backend {
+  load(): Promise<View>;
+  act(action: Action | DemoAction): Promise<View>;
+  /** Extra buttons to show for a made-up league. */
+  demoButtons?: { label: string; run: () => Promise<View> }[];
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** Text always goes in as text, never as HTML: names come from other people. */
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "", props: Partial<HTMLButtonElement & HTMLTextAreaElement> = {}) {
+  const node: HTMLElementTagNameMap[K] = document.createElement(tag);
+  Object.assign(node, props);
+  if (text) node.textContent = text;
+  return node;
+}
+
+const GROUPS: { title: string; css: string; statuses: Status[] }[] = [
+  { title: "Haven't played", css: "not_played", statuses: ["not_played"] },
+  { title: "Need to ready up", css: "played", statuses: ["played", "bye"] },
+  { title: "Ready", css: "ready", statuses: ["ready"] },
+  { title: "On autopilot", css: "autopilot", statuses: ["autopilot"] },
+];
+
+const formatDeadline = (ms: number) =>
+  new Date(ms).toLocaleString([], {
+    weekday: "short", hour: "numeric", minute: "2-digit",
+    // A weekday alone is ambiguous once it is a week or more away.
+    ...(Math.abs(ms - Date.now()) > 6 * 86_400_000 && { month: "short", day: "numeric" }),
+  });
+
+function ago(ms: number) {
+  const min = Math.max(0, Math.round((Date.now() - ms) / 60_000));
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 48) return `${h} ${h === 1 ? "hour" : "hours"} ago`;
+  return `${Math.round(h / 24)} days ago`;
+}
+
+export function mountApp(backend: Backend) {
+  let view: View | null = null;
+  let busy = false;
+  let drawn = "";
+
+  const meKey = () => `me:${view?.leagueName}`;
+  // Kept in memory too, since some browsers block saved data.
+  let meMemory: string | null = null;
+  function me(): Row | undefined {
+    let id = meMemory;
+    try { id ??= localStorage.getItem(meKey()); } catch { /* blocked */ }
+    return view?.rows.find((r) => r.id === id);
+  }
+  function setMe(id: string) {
+    meMemory = id;
+    try { localStorage.setItem(meKey(), id); } catch { /* blocked */ }
+  }
+
+  function notice(text: string, warn = false) {
+    const n = $("notice");
+    n.textContent = text;
+    n.classList.toggle("warn", warn);
+    n.hidden = !text;
+  }
+
+  async function run(work: () => Promise<View>) {
+    if (busy) return;
+    busy = true;
+    try {
+      view = await work();
+      notice("");
+    } catch (e) {
+      // Show the latest list alongside the reason, so they can see what changed.
+      try { view = await backend.load(); } catch { /* keep the old list */ }
+      notice(e instanceof Error ? e.message : "That didn't work. Try again.", true);
+      window.scrollTo({ top: 0 });
+    } finally {
+      busy = false;
+      draw();
+    }
+  }
+  const send = (action: Action) => run(() => backend.act(action));
+
+  // -- Dialogs ---------------------------------------------------------------
+  const dialog = $<HTMLDialogElement>("dialog");
+  function openDialog(title: string, body: HTMLElement[], close = "Cancel") {
+    $("dialog-title").textContent = title;
+    $("dialog-body").replaceChildren(...body);
+    $("dialog-close").textContent = close;
+    if (!dialog.open) dialog.showModal();
+  }
+  $("dialog-close").onclick = () => dialog.close();
+
+  function askWho(then?: () => void) {
+    openDialog("Who are you?", view!.rows.map((r) =>
+      el("button", `${r.name}, ${r.team}`, {
+        type: "button", className: "plain",
+        onclick: () => { setMe(r.id); dialog.close(); draw(); then?.(); },
+      })));
+  }
+
+  // -- Drawing ---------------------------------------------------------------
+  function drawRow(r: Row) {
+    const li = el("li");
+    const matchup = r.opponent ? `${r.team} ${r.opponent}` : `${r.team}, ${r.status === "not_played" ? "opponent not known yet" : "bye week"}`;
+    li.append(el("strong", r.name), el("small", r.markedBy ? `${matchup}. Marked played by ${r.markedBy}` : matchup));
+    if (r.status === "not_played" || r.markedBy) {
+      const undo = !!r.markedBy;
+      const b = el("button", undo ? "Undo" : "Mark played", { type: "button", className: "plain", id: `row-${r.id}` });
+      b.setAttribute("aria-label", undo ? `Undo ${r.name} marked as played` : `Mark ${r.name} as played`);
+      b.onclick = () => (undo ? unmark(r.id) : mark(r.id));
+      li.append(b);
+    } else if (r.result) li.append(el("span", r.result, { className: "result" }));
+    return li;
+  }
+
+  function mark(memberId: string) {
+    const by = me();
+    if (!by) return askWho(() => mark(memberId));
+    void send({ type: "mark", weekKey: view!.weekKey, memberId, byId: by.id });
+  }
+  const unmark = (memberId: string) => void send({ type: "unmark", weekKey: view!.weekKey, memberId });
+
+  function draw() {
+    if (!view) return;
+    drawTimes(view);
+    const who = me();
+    // Redrawing only on change keeps focus and screen readers undisturbed.
+    const key = JSON.stringify([view, who?.id]);
+    if (key === drawn) return;
+    drawn = key;
+    const v = view;
+
+    $("league").textContent = v.leagueName;
+    $("week").textContent = v.weekLabel;
+    $("me").hidden = false;
+    $("me").textContent = who ? `You're ${who.name}` : "Pick your name";
+
+    const counted = v.rows.filter((r) => r.status !== "autopilot");
+    const ready = counted.filter((r) => r.status === "ready").length;
+    const toPlay = counted.filter((r) => r.status === "not_played").length;
+    const laces = counted.map((_, i) => el("i", "", { className: i < ready ? "done" : "" }));
+    $("laces").replaceChildren(...laces);
+    $("laces").setAttribute("aria-label", `${ready} of ${counted.length} ready`);
+    $("summary").textContent =
+      ready === counted.length ? "Everyone is ready to advance"
+      : toPlay ? `${toPlay} still to play, ${ready} of ${counted.length} ready`
+      : `All games played, ${ready} of ${counted.length} ready`;
+
+    const byhand = $("byhand");
+    byhand.hidden = !v.startedByHand;
+    byhand.firstElementChild!.textContent = `${v.weekLabel} was started by the commissioner. Scores will show once the game sends an update.`;
+
+    const focused = document.activeElement?.id;
+    $("groups").replaceChildren(...GROUPS.flatMap((g) => {
+      const rows = v.rows.filter((r) => g.statuses.includes(r.status));
+      if (!rows.length) return [];
+      const box = el("div", "", { className: `group ${g.css}` });
+      const h = el("h2", g.title);
+      h.append(el("span", String(rows.length)));
+      const ul = el("ul");
+      ul.append(...rows.map(drawRow));
+      box.append(h, ul);
+      return [box];
+    }));
+    if (focused?.startsWith("row-")) $(focused)?.focus();
+
+    const played = $<HTMLButtonElement>("played");
+    played.textContent = who?.markedBy ? "Undo: I haven't played" : who && who.status !== "not_played" ? (who.status === "bye" ? "You have a bye" : "You're all set") : "I played my game";
+    played.disabled = !!who && who.status !== "not_played" && !who.markedBy;
+
+    $("commish").hidden = v.role !== "commissioner";
+    $("advance").hidden = v.startedByHand;
+    $("advance").textContent = `We advanced to ${v.nextWeekLabel ?? "the next week"}`;
+    $("undo-advance").hidden = !v.startedByHand;
+    const input = $<HTMLInputElement>("deadline-input");
+    if (document.activeElement !== input) input.value = v.deadline ? toLocalInput(v.deadline) : "";
+    $("deadline-clear").hidden = !v.deadline;
+  }
+
+  function drawTimes(v: View) {
+    const d = $("deadline");
+    d.textContent = v.deadline === null ? "No advance time set" : `${v.deadline < Date.now() ? "Advance was due" : "Advance"} ${formatDeadline(v.deadline)}`;
+    const u = $("updated");
+    u.textContent =
+      v.freshness === "failed" ? `The last update from the game failed. This is from ${ago(v.syncedAt)}, plus anything marked by hand.`
+      : v.freshness === "stale" ? `No update from the game since ${ago(v.syncedAt)}. Some of this may be out of date.`
+      : `Updated from the game ${ago(v.syncedAt)}`;
+    u.className = v.freshness === "ok" ? "" : "notice warn";
+    // Normally a quiet line in the header; a warning sits on top of the list it casts doubt on.
+    if (v.freshness === "ok") { if (d.nextElementSibling !== u) d.after(u); }
+    else if ($("groups").previousElementSibling !== u) $("groups").before(u);
+  }
+
+  const toLocalInput = (ms: number) => {
+    const d = new Date(ms);
+    return new Date(ms - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  };
+
+  // -- Controls --------------------------------------------------------------
+  $("me").onclick = () => view && askWho();
+  $("played").onclick = () => {
+    if (!view) return;
+    const go = () => {
+      const w = me()!;
+      if (w.markedBy) unmark(w.id);
+      else if (w.status === "not_played") mark(w.id);
+    };
+    if (me()) go(); else askWho(go);
+  };
+  $("remind").onclick = async () => {
+    if (!view) return;
+    const text = reminderText(view, view.deadline && view.deadline > Date.now() ? formatDeadline(view.deadline) : null);
+    try {
+      await navigator.clipboard.writeText(text);
+      const b = $("remind");
+      b.textContent = "Reminder copied";
+      setTimeout(() => (b.textContent = "Copy reminder"), 2000);
+    } catch {
+      const box = el("textarea", "", { value: text, readOnly: true });
+      openDialog("Copy this reminder", [box], "Done");
+      box.select();
+    }
+  };
+  $("deadline-form").onsubmit = (e) => {
+    e.preventDefault();
+    const at = new Date($<HTMLInputElement>("deadline-input").value).getTime();
+    $("deadline-input").blur();
+    void send({ type: "setDeadline", weekKey: view!.weekKey, at });
+  };
+  $("deadline-clear").onclick = () => send({ type: "setDeadline", weekKey: view!.weekKey, at: null });
+  $("advance").onclick = () => {
+    const v = view!;
+    openDialog(`Start ${v.nextWeekLabel ?? "the next week"}?`, [
+      el("p", "Everyone goes back to “Haven't played” and the deadline clears. You can go back if this was a mistake."),
+      el("button", "Start the week", { type: "button", onclick: () => { dialog.close(); void send({ type: "advance", weekKey: v.weekKey }); } }),
+    ]);
+  };
+  $("undo-advance").onclick = () => send({ type: "undoAdvance", weekKey: view!.weekKey });
+
+  if (backend.demoButtons) {
+    $("demo").hidden = false;
+    $("demo-buttons").append(...backend.demoButtons.map((b) =>
+      el("button", b.label, { type: "button", className: "plain", onclick: () => run(b.run) })));
+  }
+
+  // -- Keeping current -------------------------------------------------------
+  async function refresh() {
+    if (busy || document.hidden) return;
+    try {
+      const next = await backend.load();
+      // An action that started meanwhile has the newer answer.
+      if (!busy) { view = next; draw(); }
+    } catch (e) {
+      if (view) drawTimes(view);
+      notice(view ? "Can't reach the league page right now. Showing the last list." : e instanceof Error ? e.message : "Can't load the league. Try again soon.", true);
+      return;
+    }
+    if ($("notice").textContent?.startsWith("Can't")) notice("");
+  }
+  setInterval(refresh, 60_000);
+  document.addEventListener("visibilitychange", refresh);
+  void refresh();
+}

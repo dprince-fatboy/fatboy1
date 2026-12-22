@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dynasty week tracker</title>
+<!--HEAD-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>/*CSS*/</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top"><span id="league"></span><button id="me" type="button" class="quiet" hidden></button></div>
+    <h1 id="week">Loading</h1>
+    <div id="laces" role="img"></div>
+    <p id="summary"></p>
+    <p id="deadline"></p>
+    <p id="updated"></p>
+  </div>
+</header>
+<main>
+  <div class="wrap">
+    <p id="notice" class="notice" role="status" hidden></p>
+    <div id="byhand" class="notice" hidden><span></span></div>
+    <div id="groups"></div>
+    <section id="commish" hidden>
+      <h2>Commissioner</h2>
+      <form id="deadline-form">
+        <label for="deadline-input">Next advance</label>
+        <div class="line">
+          <input id="deadline-input" type="datetime-local" required>
+          <button type="submit">Save deadline</button>
+          <button type="button" id="deadline-clear" class="plain">Clear</button>
+        </div>
+      </form>
+      <div class="line"><button type="button" id="advance"></button><button type="button" id="undo-advance" class="plain">Go back to last week</button></div>
+    </section>
+    <section id="demo" hidden>
+      <h2>Try it out</h2>
+      <p>This league is made up. These buttons stand in for what the game would do.</p>
+      <div class="line" id="demo-buttons"></div>
+    </section>
+  </div>
+</main>
+<div id="bar"><div class="wrap line">
+  <button type="button" id="played">I played my game</button>
+  <button type="button" id="remind" class="plain">Copy reminder</button>
+</div></div>
+<dialog id="dialog" aria-labelledby="dialog-title"><h2 id="dialog-title"></h2><div id="dialog-body"></div><button type="button" id="dialog-close" class="plain">Cancel</button></dialog>
+<script type="module">/*JS*/</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Dynasty week tracker: design
 
-Status: awaiting approval
+Status: approved 2026-12-22
 
 ## What it's for
 
@@ -83,8 +83,9 @@ EA's servers, with constant breakage and risk to accounts.
 
 ## How it's made (builder's calls)
 
-- **Hosting:** Cloudflare Workers with a D1 database, aiming to stay within the
-  free tier. One small TypeScript app serves the page and stores taps.
+- **Hosting:** Cloudflare Workers with a Durable Object for storage (it handles one
+  request at a time, so two taps can't overwrite each other), aiming to stay
+  within the free tier. One small TypeScript app serves the page and stores taps.
 - **Data:** `cfb27-dynasty` SDK, using `getLeague`, `listMembers` and
   `listSchedule({ user_games: true })`. The Worker fetches when someone opens
   the page and its copy is over two minutes old, then stores the result.
