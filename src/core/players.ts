@@ -67,6 +67,9 @@ export interface PlayersInfo {
 const PER_BOARD = 10;
 const NATIONAL = /national|ncaa|fbs/i;
 
+/** With its conference, unless the name already says it. */
+export const awardTitle = (w: Winner) => (!w.conference || w.award.toLowerCase().includes(w.conference.toLowerCase()) ? w.award : `${w.conference} ${w.award}`);
+
 export function buildPlayers(rec: LeagueRecord, data: PlayersData, role: Role): PlayersInfo {
   const byId = new Map(rec.snapshot.members.filter((m) => !m.tracker).map((m) => [m.id, m]));
   const { heisman, leaders, weekly } = data;
@@ -103,7 +106,7 @@ export function buildPlayers(rec: LeagueRecord, data: PlayersData, role: Role): 
   function weeklyInfo({ season, winners }: NonNullable<PlayersData["weekly"]>): NonNullable<PlayersInfo["weekly"]> {
     const userOf = (w: Winner) => (w.memberId === null ? undefined : byId.get(w.memberId));
     const who = (w: Winner) => (userOf(w) ? `${userOf(w)!.name} (${w.team})` : w.team);
-    const title = (w: Winner) => (!w.conference || w.award.toLowerCase().includes(w.conference.toLowerCase()) ? w.award : `${w.conference} ${w.award}`);
+    const title = awardTitle;
     const national = (w: Winner) => !w.conference || NATIONAL.test(title(w));
     const newest = Math.max(...winners.map((w) => w.week));
     const latest = winners.filter((w) => w.week === newest);

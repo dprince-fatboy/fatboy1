@@ -39,8 +39,8 @@ export interface StoryInfo {
 const place = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
 
 /** Finished weeks only: half a week's results would reward whoever played first. */
-function finished(data: LeagueData): SeasonGame[] {
-  const season = data.seasons.find((s) => s.season === data.season)?.games ?? [];
+export function finished(data: LeagueData, year = data.season): SeasonGame[] {
+  const season = data.seasons.find((s) => s.season === year)?.games ?? [];
   const now = season.find((g) => g.current)?.week ?? Infinity;
   return season.filter((g) => g.played && g.week < now);
 }

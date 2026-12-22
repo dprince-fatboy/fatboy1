@@ -3,6 +3,7 @@ import { playoffPicture, type PlayoffInfo, type TeamRow } from "./playoff.ts";
 import type { Recap } from "./recap.ts";
 import { powerRankings, seasonStory, type PowerInfo, type StoryInfo } from "./power.ts";
 import { buildWaits, type WaitInfo, type WaitLog } from "./waits.ts";
+import { yearbookSeasons } from "./yearbook.ts";
 import type { LeagueRecord, Member, Side } from "./types.ts";
 
 export interface LeagueData {
@@ -60,6 +61,8 @@ export interface LeagueInfo {
   playoff: PlayoffInfo | "early" | "over";
   /** null until two weeks have finished. */
   story: StoryInfo | null;
+  /** Seasons that have a yearbook, newest first. */
+  yearbooks: number[];
   /** null until the first one is made. */
   recap: Recap | null;
   /** null until a week has finished. */
@@ -103,6 +106,7 @@ export function buildInfo(rec: LeagueRecord, data: LeagueData, log?: WaitLog, re
     // Once the bowls start, the field is set and rankings no longer decide it.
     playoff: /^week \d+$|conf|^pre/i.test(rec.snapshot.week.label) ? (playoffPicture(members, data.teams ?? []) ?? "early") : "over",
     story: seasonStory(members, data),
+    yearbooks: yearbookSeasons(data),
     recap,
     power: powerRankings(members, data),
     waits: buildWaits(members, log),

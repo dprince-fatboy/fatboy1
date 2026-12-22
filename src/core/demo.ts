@@ -6,6 +6,7 @@ import type { HistoryData, HistoryItem } from "./history.ts";
 import type { LeagueData, SeasonGame } from "./info.ts";
 import { BOARDS, type PlayersData } from "./players.ts";
 import { recapLines, type Recap } from "./recap.ts";
+import type { SeasonNotes } from "./yearbook.ts";
 import type { WaitLog } from "./waits.ts";
 import type { Commit, NewsItem, RecruitingData } from "./recruiting.ts";
 
@@ -185,6 +186,11 @@ export function demoRecruiting(): RecruitingData {
     { ...pick(6, 0), when: "Week 4", kind: "flip", to: "Penn State", from: "Wisconsin" },
   ];
   return { classes, commits, news };
+}
+
+export function demoNotes(season: number): SeasonNotes {
+  const { leaders, weekly } = demoPlayers();
+  return season === 2027 ? { leaders, winners: weekly!.winners } : {};
 }
 
 /** Made-up stars. One Heisman candidate plays for a school nobody in the league coaches. */

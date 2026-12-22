@@ -4,11 +4,12 @@ import page from "../dist/app.html";
 import icon180 from "../web/icons/icon-180.png";
 import icon192 from "../web/icons/icon-192.png";
 import icon512 from "../web/icons/icon-512.png";
-import { demoBox, demoHistory, demoLeagueData, demoPlayers, demoRecap, demoRecruiting, demoSnapshot, demoWaits, nextDemoSnapshot } from "./core/demo.ts";
+import { demoBox, demoHistory, demoLeagueData, demoNotes, demoPlayers, demoRecap, demoRecruiting, demoSnapshot, demoWaits, nextDemoSnapshot } from "./core/demo.ts";
 import type { BoxScore } from "./core/box.ts";
 import { buildHistory, type HistoryInfo } from "./core/history.ts";
 import { buildInfo, type LeagueData, type LeagueInfo } from "./core/info.ts";
-import { buildPlayers, type PlayersInfo } from "./core/players.ts";
+import { buildPlayers, type PlayersData, type PlayersInfo } from "./core/players.ts";
+import { buildYearbook, type SeasonNotes, type YearbookInfo } from "./core/yearbook.ts";
 import { planRecap, recapLines, type RecapState, type TopPlayer } from "./core/recap.ts";
 import { planPost, recapDue, type PostState } from "./core/posts.ts";
 import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
@@ -240,6 +241,14 @@ export class League extends DurableObject<Env> {
     }
     if (JSON.stringify(after) !== JSON.stringify(before)) await this.ctx.storage.put("recap", after);
     const { shown } = after;
+    // Once a week, the yearbook saves what the game won't keep: stats, and the week's top players.
+    if (!after.pending && !after.noted) {
+      const { lastWeek } = rec.snapshot;
+      const box = lastWeek?.games.find((g) => g.box)?.box;
+      const top = shown && (!lastWeek?.label || lastWeek.label === shown.label) ? shown.lines.filter((l) => l.startsWith("Top ")) : [];
+      if (box && top.length) await this.note(parseInt(box), { tops: [{ box, lines: top }] });
+      if (await this.playersData(rec)) await this.ctx.storage.put("recap", { ...after, noted: true });
+    }
     if (!due || !pending || pending.old || !shown || shown === state.shown) return;
     const news = { title: `${shown.label} recap`, body: shown.lines.join("\n").slice(0, 1500), kind: "recap" };
     await Promise.all((await this.phones()).map(([key, phone]) => (wantsOf(phone).includes("recap") ? this.push(key, phone, news) : null)));
@@ -411,23 +420,59 @@ export class League extends DurableObject<Env> {
     const s = await this.saved();
     if (!s) return { error: NOT_CONNECTED };
     if (s.source === "demo") return { page: buildPlayers(s.rec, demoPlayers(), role) };
-    const data = await this.perUpdate("players-v2", s.rec.snapshot.syncedAt, async () => {
-      const [found, league] = await Promise.all([fetchPlayers(this.api()), fetchLeague(this.api())]);
-      const keys = new Map(league.members.map((m) => [m.team_key, String(m.user_id)]));
-      return { data: toPlayers(found, keys, league), complete: !!found.heisman && !!found.stats && !!found.awards };
-    });
+    const data = await this.playersData(s.rec);
     if (!data) return this.unavailable("players-v2", "Player stats aren't", role);
     return { page: buildPlayers(s.rec, data, role) };
+  }
+
+  private playersData(rec: LeagueRecord): Promise<PlayersData | undefined> {
+    return this.perUpdate("players-v2", rec.snapshot.syncedAt, async () => {
+      const [found, league] = await Promise.all([fetchPlayers(this.api()), fetchLeague(this.api())]);
+      const keys = new Map(league.members.map((m) => [m.team_key, String(m.user_id)]));
+      const data = toPlayers(found, keys, league);
+      // The next season replaces these, so the yearbook needs its own copy.
+      const { leaders, weekly } = data;
+      if (leaders?.boards.some((b) => b.players.length)) await this.note(parseInt(leaders.asOf), { leaders });
+      if (weekly?.winners.length) await this.note(weekly.season, { winners: weekly.winners.filter((w) => w.memberId !== null) });
+      return { data, complete: !!found.heisman && !!found.stats && !!found.awards };
+    });
+  }
+
+  private async note(season: number, add: SeasonNotes): Promise<void> {
+    if (!season) return;
+    await this.ctx.storage.transaction(async (t) => {
+      const kept = (await t.get<SeasonNotes>(`yearbook:${season}`)) ?? {};
+      const tops = [...(kept.tops ?? []).filter((x) => !add.tops?.some((y) => y.box === x.box)), ...(add.tops ?? [])];
+      await t.put(`yearbook:${season}`, { ...kept, ...add, tops });
+    });
+  }
+
+  async yearbook(season: number, role: Role): Promise<Page<YearbookInfo>> {
+    const none = { error: "There's no yearbook for that season." };
+    const s = await this.saved();
+    if (!s) return { error: NOT_CONNECTED };
+    if (s.source === "demo") {
+      const page = buildYearbook(s.rec, demoLeagueData(s.rec), demoHistory(), demoNotes(season), season);
+      return page ? { page } : none;
+    }
+    const [data, history] = await Promise.all([this.leagueData(s.rec), this.historyData(s.rec)]);
+    if (!data) return this.unavailable("league-v4", "The yearbook isn't", role);
+    const page = buildYearbook(s.rec, data, history ?? null, (await this.ctx.storage.get<SeasonNotes>(`yearbook:${season}`)) ?? {}, season);
+    return page ? { page } : data.missing?.includes(season) ? { error: "That season couldn't be loaded. Try again in a few minutes." } : none;
+  }
+
+  private historyData(rec: LeagueRecord) {
+    return this.perUpdate("history", rec.snapshot.syncedAt, async () => {
+      const found = await fetchHistory(this.api());
+      return { data: found, complete: !!found };
+    });
   }
 
   async history(role: Role): Promise<Page<HistoryInfo>> {
     const s = await this.saved();
     if (!s) return { error: NOT_CONNECTED };
     if (s.source === "demo") return { page: buildHistory(s.rec, demoHistory(), role) };
-    const data = await this.perUpdate("history", s.rec.snapshot.syncedAt, async () => {
-      const found = await fetchHistory(this.api());
-      return { data: found, complete: !!found };
-    });
+    const data = await this.historyData(s.rec);
     if (data === undefined) return this.unavailable("history", "League history isn't", role);
     if (!data) return { error: "Dynasty API hasn't collected league history yet. It does that weekly, so check again after the next advance." };
     return { page: buildHistory(s.rec, data, role) };
@@ -578,6 +623,10 @@ export default {
     }
     if ((path === "info" || path === "recruiting" || path === "players" || path === "history") && req.method === "GET") {
       const result = (await (path === "info" ? league.info() : league[path](role))) as Page<unknown>;
+      return "error" in result ? json(result, 503) : json(result.page);
+    }
+    if (path === "yearbook" && req.method === "GET") {
+      const result = (await league.yearbook(Number(new URL(req.url).searchParams.get("season")), role)) as Page<unknown>;
       return "error" in result ? json(result, 503) : json(result.page);
     }
     if (path === "box" && req.method === "GET") {

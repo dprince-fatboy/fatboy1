@@ -1,5 +1,6 @@
 // The made-up league with no server: everything happens in this browser.
-import { demoBox, demoHistory, demoLeagueData, demoPlayers, demoRecap, demoRecruiting, demoSnapshot, demoWaits, nextDemoSnapshot } from "../src/core/demo.ts";
+import { demoBox, demoHistory, demoLeagueData, demoNotes, demoPlayers, demoRecap, demoRecruiting, demoSnapshot, demoWaits, nextDemoSnapshot } from "../src/core/demo.ts";
+import { buildYearbook } from "../src/core/yearbook.ts";
 import { buildHistory } from "../src/core/history.ts";
 import { buildInfo } from "../src/core/info.ts";
 import { buildPlayers } from "../src/core/players.ts";
@@ -21,6 +22,11 @@ const view = async () => buildView(rec, role, Date.now());
 mountApp({
   load: view,
   history: async () => buildHistory(rec, demoHistory(), role),
+  yearbook: async (season) => {
+    const page = buildYearbook(rec, demoLeagueData(rec), demoHistory(), demoNotes(season), season);
+    if (!page) throw new Error("There's no yearbook for that season.");
+    return page;
+  },
   box: async (id) => {
     const box = demoBox(rec, id);
     if (!box) throw new Error("No box score for this game.");

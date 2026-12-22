@@ -33,6 +33,8 @@ export interface RecapState {
   pending: { label: string; since: number; /** Finished before recaps were kept, so nobody is told. */ old: boolean } | null;
   /** Stays up until the next one is ready. */
   shown: Recap | null;
+  /** Its top players have been saved for the yearbook. */
+  noted?: boolean;
 }
 
 export function planRecap(rec: LeagueRecord, state: RecapState | undefined, now: number): { due: Week | null; state: RecapState } {

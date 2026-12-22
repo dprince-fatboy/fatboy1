@@ -1,8 +1,9 @@
 import { reminderText } from "../src/core/league.ts";
 import type { BoxScore } from "../src/core/box.ts";
+import type { YearbookInfo } from "../src/core/yearbook.ts";
 import type { HistoryInfo } from "../src/core/history.ts";
 import type { LeagueInfo } from "../src/core/info.ts";
-import type { StoryInfo } from "../src/core/power.ts";
+import type { PowerRow, StoryInfo } from "../src/core/power.ts";
 import type { PlayersInfo } from "../src/core/players.ts";
 import type { RecruitingInfo } from "../src/core/recruiting.ts";
 import { mountNews } from "./news.ts";
@@ -20,6 +21,7 @@ export interface Backend {
   recruiting(): Promise<RecruitingInfo>;
   /** Champions and award winners, shown on the League tab. */
   history(): Promise<HistoryInfo>;
+  yearbook(season: number): Promise<YearbookInfo>;
   /** One game's box score. */
   box(id: string): Promise<BoxScore>;
   /** Everything on the Stats tab. */
@@ -296,11 +298,31 @@ export function mountApp(backend: Backend) {
       $(`${t}-page`).hidden = t !== tab;
     }
     $("history-page").hidden = tab !== "league";
+    $("yearbook-page").hidden = true;
     $("bar").hidden = tab !== "week";
     loadTab();
   }
   // Below the League tab, but loaded apart so trouble with one can't hide the other.
   const loadHistory = loader($("history-page"), () => backend.history(), drawHistory);
+  function openYearbook(season: number) {
+    const page = $("yearbook-page");
+    $("league-page").hidden = $("history-page").hidden = true;
+    page.hidden = false;
+    const body = el("div", "", { className: "page" });
+    const back = el("button", "Back to League", { type: "button", className: "plain", onclick: () => { showTab("league"); $("tabs").scrollIntoView(); } });
+    const print = el("button", "Print or save", { type: "button", onclick: () => {
+      // Closed parts would be left off the paper.
+      const shut = [...page.querySelectorAll<HTMLDetailsElement>("details:not([open])")];
+      for (const d of shut) d.open = true;
+      window.addEventListener("afterprint", () => { for (const d of shut) d.open = false; }, { once: true });
+      window.print();
+    } });
+    const line = el("div", "", { className: "line noprint" });
+    line.append(back, print);
+    page.replaceChildren(line, body);
+    void loader(body, () => backend.yearbook(season), drawYearbook)();
+    $("tabs").scrollIntoView();
+  }
   const loadTab = () => {
     if (tab !== "week") void tabs[tab]();
     if (tab === "league") void loadHistory();
@@ -322,6 +344,75 @@ export function mountApp(backend: Backend) {
         if (!last) page.replaceChildren(el("p", e instanceof Error ? e.message : "Can't load this right now. Try again soon."));
       }
     };
+  }
+
+  /** The word joiner keeps a score such as 34-31 on one line. */
+  const nowrap = (text: string) => text.replace(/(\d-)(?=\d)/g, "$1\u2060");
+  function lineList(lines: { title?: string; text: string; user?: boolean }[]): HTMLElement {
+    const ul = el("ul");
+    for (const l of lines) {
+      const li = el("li", "", { className: `plain${l.title ? " race" : ""}${l.user ? " users" : ""}` });
+      if (l.title) li.append(el("small", l.title));
+      li.append(nowrap(l.text));
+      ul.append(li);
+    }
+    return ul;
+  }
+  /** "Biggest win: ..." reads better with its title on its own line. */
+  const recapList = (lines: string[]) => lineList(lines.map((line) => {
+    const [, title, rest] = line.match(/^([A-Z][a-z]+ [a-z]+): (.*)$/) ?? [];
+    return title ? { title, text: rest } : { text: line };
+  }));
+
+  function drawYearbook(y: YearbookInfo): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    const part = (title: string, ...rest: HTMLElement[]) => out.push(el("h2", title), ...rest);
+    const cover = el("div", "", { className: "cover" });
+    cover.append(el("p", $("league").textContent ?? ""), el("strong", String(y.season)), el("p", y.status));
+    if (y.honors?.champion) cover.append(el("small", "National champion"), el("b", y.honors.champion));
+    out.push(cover);
+    if (!y.over) out.push(el("p", "This fills in as the season goes. Champions and awards come at the end."));
+
+    if (!y.honors) part("Champions and awards", el("p", "These couldn't be loaded. Try again later."));
+    else {
+      const { national, conference, awards } = y.honors;
+      if (national.length) part("National championship", lineList(national));
+      if (conference.length) part("Conference champions", lineList(conference));
+      if (awards.length) part("Awards", lineList(awards));
+    }
+    if (y.power) part(y.over ? "Final power rankings" : "Power rankings", drawPower(y.power.rows, false));
+    if (y.story) part("Season story", drawStory(y.story, me()?.id));
+    part("Season bests", lineList(y.records));
+
+    part("Everyone's season", ...y.users.map((u) => {
+      const d = el("details"), summary = el("summary"), lead = el("span", u.name, { className: "lead" });
+      lead.append(el("small", u.team), ...u.about.map((t) => el("small", nowrap(t))));
+      summary.append(lead, el("span", nowrap(u.record), { className: "series" }));
+      d.append(summary, lineList(u.games.map((g) => ({ title: g.label, text: g.text }))));
+      return d;
+    }));
+    if (y.meetings.length) part("User vs. user", lineList(y.meetings.map((text) => ({ text }))));
+    if (y.leaders.length) part("Stat leaders", lineList(y.leaders.map((l) => ({ title: l.board, text: l.text }))));
+    if (y.winners.length) part("Players of the week", lineList(y.winners.map((text) => ({ text }))));
+    if (y.weeks.length)
+      part("Week by week", ...y.weeks.map((w) => {
+        const d = el("details");
+        d.append(el("summary", w.label || "Week"), recapList(w.lines));
+        return d;
+      }));
+    return out;
+  }
+
+  function drawPower(rows: PowerRow[], trends: boolean): HTMLElement {
+    const ul = el("ul");
+    rows.forEach((r, i) => {
+      const li = el("li"), who = el("span", `${i + 1}. ${r.name}`, { className: "lead race" });
+      const trend = !trends || r.moved === null ? "" : r.moved > 0 ? `Up ${r.moved}` : r.moved < 0 ? `Down ${-r.moved}` : "Same spot";
+      who.append(el("small", [r.team, trend].filter(Boolean).join(". ")), el("small", nowrap(r.why)));
+      li.append(who, el("span", String(r.score), { className: "series" }));
+      ul.append(li);
+    });
+    return ul;
   }
 
   function drawHistory(info: HistoryInfo): HTMLElement[] {
@@ -481,16 +572,7 @@ export function mountApp(backend: Backend) {
   function drawInfo(info: LeagueInfo): HTMLElement[] {
     const out: HTMLElement[] = [];
     if (info.recap) {
-      const ul = el("ul");
-      for (const line of info.recap.lines) {
-        // "Biggest win: ..." reads better with its title on its own line.
-        const [, title, rest] = line.match(/^([A-Z][a-z]+ [a-z]+): (.*)$/) ?? [];
-        const li = el("li", "", { className: "plain race" });
-        if (title) li.append(el("small", title), rest);
-        else li.textContent = line;
-        ul.append(li);
-      }
-      out.push(el("h2", `${info.recap.label} recap`), ul);
+      out.push(el("h2", `${info.recap.label} recap`), recapList(info.recap.lines));
     }
     if (info.next) {
       const ul = el("ul");
@@ -540,15 +622,7 @@ export function mountApp(backend: Backend) {
     out.push(el("h2", "Power rankings"));
     if (info.power) {
       out.push(el("p", `${info.power.through ? `Through ${info.power.through}. ` : ""}Half is record, a quarter is winning margin and a quarter is who they've beaten.`));
-      const ol = el("ul");
-      info.power.rows.forEach((r, i) => {
-        const li = el("li"), who = el("span", `${i + 1}. ${r.name}`, { className: "lead race" });
-        const trend = r.moved === null ? "" : r.moved > 0 ? `Up ${r.moved}` : r.moved < 0 ? `Down ${-r.moved}` : "Same spot";
-        who.append(el("small", [r.team, trend].filter(Boolean).join(". ")), el("small", r.why));
-        li.append(who, el("span", String(r.score), { className: "series" }));
-        ol.append(li);
-      });
-      out.push(ol);
+      out.push(drawPower(info.power.rows, true));
     } else out.push(el("p", "These start once the first week is finished."));
 
     out.push(el("h2", "Season story"));
@@ -580,6 +654,12 @@ export function mountApp(backend: Backend) {
         out.push(d);
       }
     } else out.push(el("p", "No games between users yet."));
+
+    if (info.yearbooks.length) {
+      const line = el("div", "", { className: "line" });
+      line.append(...info.yearbooks.map((y) => el("button", y === info.season ? `${y} so far` : String(y), { type: "button", className: "plain", onclick: () => openYearbook(y) })));
+      out.push(el("h2", "Yearbooks"), el("p", "Each season on one page, with champions, best games and everyone's year."), line);
+    }
     return out;
   }
 

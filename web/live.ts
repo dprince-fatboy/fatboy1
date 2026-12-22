@@ -4,6 +4,7 @@ import type { HistoryInfo } from "../src/core/history.ts";
 import type { LeagueInfo } from "../src/core/info.ts";
 import type { PlayersInfo } from "../src/core/players.ts";
 import type { RecruitingInfo } from "../src/core/recruiting.ts";
+import type { YearbookInfo } from "../src/core/yearbook.ts";
 import type { View } from "../src/core/types.ts";
 import { mountApp, type Backend } from "./app.ts";
 
@@ -25,6 +26,7 @@ const backend: Backend = {
   load: () => call("view"),
   info: () => call<LeagueInfo>("info"),
   history: () => call<HistoryInfo>("history"),
+  yearbook: (season) => call<YearbookInfo>(`yearbook?season=${season}`),
   box: (id) => call<BoxScore>(`box?id=${encodeURIComponent(id)}`),
   players: () => call<PlayersInfo>("players"),
   recruiting: () => call<RecruitingInfo>("recruiting"),
