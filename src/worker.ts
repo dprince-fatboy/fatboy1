@@ -218,7 +218,7 @@ export class League extends DurableObject<Env> {
     }));
   }
 
-  private async push(key: string, phone: Phone, { title, body, kind }: Omit<Alert, "memberId" | "kind"> & { kind: string }): Promise<Sent> {
+  private async push(key: string, phone: Phone, { title, body, kind, tag }: Omit<Alert, "memberId" | "kind"> & { kind: string }): Promise<Sent> {
     const keys = await this.pushKeys();
     const service = new URL(phone.sub.endpoint).origin;
     // Apple asks for a new token no more than once an hour.
@@ -228,7 +228,7 @@ export class League extends DurableObject<Env> {
       token = await senderToken(service, phone.origin, keys, Date.now());
       await this.ctx.storage.put(`push-token:${service}`, { token, at: Date.now() });
     }
-    const sent = await sendPush(phone.sub, { title, body, tag: kind }, token, keys.publicKey);
+    const sent = await sendPush(phone.sub, { title, body, tag: tag ?? kind }, token, keys.publicKey);
     if (sent === "gone") await this.ctx.storage.delete(key);
     else if (sent !== "ok") console.error("Notifications:", service, sent.problem);
     return sent;

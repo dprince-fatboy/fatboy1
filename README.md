@@ -41,6 +41,7 @@ Run `npm run dev`, then open `/l/<LEAGUE_CODE>` for the league page or
 - `src/core/posts.ts`: what to post in Discord, and when
 - `src/core/alerts.ts`: who gets which phone notification
 - `src/push.ts`, `src/sw.ts`, `web/phone.ts`: sending notifications, showing them, and turning them on
+- `src/core/finals.ts`: final scores in words
 - `src/core/recap.ts`: the weekly recap post
 - `src/core/recruiting.ts`: the Recruiting tab
 - `src/core/players.ts`: the Stats tab

@@ -1,5 +1,6 @@
 // What to say in the group chat, and what has already been said. No I/O.
 import { buildView, reminderText } from "./league.ts";
+import { newFinals } from "./finals.ts";
 import type { PowerInfo } from "./power.ts";
 import { recapLines, type TopPlayer } from "./recap.ts";
 import type { Game, LeagueRecord, Member, Side, Week } from "./types.ts";
@@ -58,21 +59,7 @@ export function planPost(rec: LeagueRecord, state: PostState | undefined, now: n
   };
   const has = (g: Game, m: Member) => g.home.memberId === m.id || g.away.memberId === m.id;
 
-  const finals = (week: Week, done: Set<string>, results: boolean) => members.flatMap((m) => {
-    const g = week.games.find((x) => has(x, m));
-    if (done.has(m.id) || !(g?.played || (results && m.result))) return [];
-    for (const id of g ? [g.home.memberId, g.away.memberId] : [m.id]) if (id) done.add(id);
-    if (g?.played) {
-      const [w, l] = g.home.score >= g.away.score ? [g.home, g.away] : [g.away, g.home];
-      return [`${label(w)} ${w.score === l.score ? "tied" : "beat"} ${label(l)} ${w.score}-${l.score}`];
-    }
-    // The member list can know a result before the schedule does.
-    const [, wl, score] = m.result!.match(/^([WLT])\s+(.*)$/) ?? [];
-    const them = g && (g.home.memberId === m.id ? g.away : g.home);
-    const verb = wl === "W" ? "beat" : wl === "L" ? "lost to" : "tied";
-    const me = `${esc(m.name)} (${esc(m.team)})`;
-    return [!wl ? `${me}: ${esc(m.result!)}` : them ? `${me} ${verb} ${label(them)} ${score}` : `${me} ${wl === "W" ? "won" : wl === "L" ? "lost" : "tied"} ${score}`];
-  });
+  const finals = (week: Week, done: Set<string>, results: boolean) => newFinals(members, week, done, results, esc).map((f) => f.text);
 
   if (!state) {
     // Start from here, instead of posting everything that already happened.

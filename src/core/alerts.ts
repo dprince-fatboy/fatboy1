@@ -1,9 +1,11 @@
 // Which phone notifications to send, and to whom. No I/O.
+import { newFinals, type Final } from "./finals.ts";
 import { buildView } from "./league.ts";
 import { REMIND_MS } from "./posts.ts";
 import type { LeagueRecord, Row } from "./types.ts";
 
 export const ALERTS = {
+  final: "Another user's game is final",
   week: "A new week starts",
   last: "Everyone's waiting on me",
   deadline: "The advance is close and I'm not done",
@@ -11,7 +13,7 @@ export const ALERTS = {
 } as const;
 export type AlertKind = keyof typeof ALERTS;
 
-export interface Alert { memberId: string; kind: AlertKind; title: string; body: string }
+export interface Alert { memberId: string; kind: AlertKind; title: string; body: string; /** Notifications with the same tag replace each other. */ tag?: string }
 
 export interface AlertState {
   weekId: string;
@@ -23,6 +25,8 @@ export interface AlertState {
   told: string[];
   /** The deadline last warned about. */
   warned: number | null;
+  /** Users whose result this week has been reported. Missing if scores weren't being followed yet. */
+  scored?: string[];
 }
 
 export function planAlerts(rec: LeagueRecord, state: AlertState | undefined, now: number): { alerts: Alert[]; state: AlertState } {
@@ -57,6 +61,25 @@ export function planAlerts(rec: LeagueRecord, state: AlertState | undefined, now
         : started.gamesUnknown ? "Check the page for the latest." : "You have a bye. Just ready up.");
     }
 
+  const members = s.members.filter((m) => !m.tracker);
+  const moved = !!state && s.week.id !== state.weekId;
+  const tellFinals = (label: string, finals: Final[]) => {
+    for (const m of members) {
+      // Nobody needs telling about their own game.
+      const news = finals.filter((f) => !f.ids.includes(m.id));
+      if (news.length)
+        alerts.push({
+          memberId: m.id, kind: "final", title: `${label} ${news.length > 1 ? "finals" : "final"}`,
+          body: news.map((f) => f.text).join("\n").slice(0, 1500), tag: `final:${label}:${news[0].ids.join("-")}`,
+        });
+    }
+  };
+  // Games finished just before the advance may never have been seen as this week's.
+  if (moved && state.scored && s.lastWeek) tellFinals(s.lastWeek.label || "Last week's", newFinals(members, s.lastWeek, new Set(state.scored), false));
+  const scored = new Set(moved ? [] : state?.scored);
+  const finals = newFinals(members, s.week, scored, true);
+  if (state?.scored) tellFinals(s.week.label, finals);
+
   // A fresh week can't be anyone's fault yet.
   if (!fresh && rows.length > 1) {
     const toPlay = rows.filter((r) => r.status === "not_played");
@@ -86,6 +109,6 @@ export function planAlerts(rec: LeagueRecord, state: AlertState | undefined, now
   return {
     // The first look only takes note, instead of announcing old news.
     alerts: state ? alerts : [],
-    state: { weekId: s.week.id, label: weekLabel, announced: started?.label ?? state?.announced ?? weekLabel, told: [...told], warned },
+    state: { weekId: s.week.id, label: weekLabel, announced: started?.label ?? state?.announced ?? weekLabel, told: [...told], warned, scored: [...scored] },
   };
 }

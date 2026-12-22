@@ -61,7 +61,7 @@ export function mountPhone(box: HTMLElement, backend: PhoneBackend, me: () => Ro
       return;
     }
     if (!phone) {
-      status.textContent = said ?? "Get a notification when a new week starts or people are waiting on you.";
+      status.textContent = said ?? "Get a notification when a score comes in, a new week starts, or people are waiting on you.";
       buttons.append(button("Turn on notifications", turnOn));
       return;
     }
