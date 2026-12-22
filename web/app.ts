@@ -1,5 +1,6 @@
 import { reminderText } from "../src/core/league.ts";
 import type { LeagueInfo } from "../src/core/info.ts";
+import type { RecruitingInfo } from "../src/core/recruiting.ts";
 import type { Action, Row, Status, View } from "../src/core/types.ts";
 
 /** Actions for the made-up league only. */
@@ -9,6 +10,8 @@ export interface Backend {
   load(): Promise<View>;
   /** Everything on the League tab. */
   info(): Promise<LeagueInfo>;
+  /** Everything on the Recruiting tab. */
+  recruiting(): Promise<RecruitingInfo>;
   act(action: Action | DemoAction): Promise<View>;
   /** Extra buttons to show for a made-up league. */
   demoButtons?: { label: string; run: () => Promise<View> }[];
@@ -211,33 +214,88 @@ export function mountApp(backend: Backend) {
     return new Date(ms - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
   };
 
-  // -- League tab ------------------------------------------------------------
-  let tab: "week" | "league" = "week";
+  // -- Other tabs -----------------------------------------------------------
+  // Each extra tab loads when opened, and redraws only when something changed.
+  const tabs = {
+    league: loader($("league-page"), () => backend.info(), drawInfo),
+    recruiting: loader($("recruiting-page"), () => backend.recruiting(), drawRecruiting),
+  };
+  let tab: "week" | keyof typeof tabs = "week";
   function showTab(next: typeof tab) {
     tab = next;
-    $("tab-week").setAttribute("aria-pressed", String(tab === "week"));
-    $("tab-league").setAttribute("aria-pressed", String(tab === "league"));
-    $("week-page").hidden = $("bar").hidden = tab !== "week";
-    $("league-page").hidden = tab !== "league";
-    if (tab === "league") void loadInfo();
-  }
-  $("tab-week").onclick = () => showTab("week");
-  $("tab-league").onclick = () => showTab("league");
-
-  let infoDrawn = "";
-  async function loadInfo() {
-    const page = $("league-page");
-    if (!infoDrawn) page.replaceChildren(el("p", "Loading the league"));
-    try {
-      const info = await backend.info();
-      const key = JSON.stringify(info);
-      if (key === infoDrawn) return;
-      infoDrawn = key;
-      page.replaceChildren(...drawInfo(info));
-    } catch (e) {
-      // Keep whatever is already on screen; the next refresh tries again.
-      if (!infoDrawn) page.replaceChildren(el("p", e instanceof Error ? e.message : "Can't load the league. Try again soon."));
+    for (const t of ["week", "league", "recruiting"] as const) {
+      $(`tab-${t}`).setAttribute("aria-pressed", String(t === tab));
+      $(`${t}-page`).hidden = t !== tab;
     }
+    $("bar").hidden = tab !== "week";
+    loadTab();
+  }
+  const loadTab = () => { if (tab !== "week") void tabs[tab](); };
+  for (const t of ["week", "league", "recruiting"] as const) $(`tab-${t}`).onclick = () => showTab(t);
+
+  function loader<T>(page: HTMLElement, load: () => Promise<T>, drawIt: (data: T) => HTMLElement[]) {
+    let last = "";
+    return async () => {
+      if (!last) page.replaceChildren(el("p", "Loading"));
+      try {
+        const data = await load();
+        const key = JSON.stringify(data);
+        if (key === last) return;
+        last = key;
+        page.replaceChildren(...drawIt(data));
+      } catch (e) {
+        // Keep whatever is already on screen; the next refresh tries again.
+        if (!last) page.replaceChildren(el("p", e instanceof Error ? e.message : "Can't load this right now. Try again soon."));
+      }
+    };
+  }
+
+  function drawRecruiting(info: RecruitingInfo): HTMLElement[] {
+    const out: HTMLElement[] = [el("h2", "Class rankings")];
+    if (info.classes.length) {
+      out.push(el("p", "National rank. Tap a name to see their commits."));
+      const table = el("table"), head = el("tr");
+      head.append(el("th", "User"), ...["Rank", "5★", "4★", "3★", "All"].map((t) => el("th", t, { className: "num" })));
+      table.append(head);
+      for (const c of info.classes) {
+        const tr = el("tr"), who = el("td");
+        who.append(el("button", c.name, { type: "button", className: "name", onclick: () => showCommits(c) }), el("small", c.team));
+        tr.append(who, ...[c.rank ? `#${c.rank}` : "", c.five, c.four, c.three, c.total].map((v) => el("td", String(v), { className: "num" })));
+        table.append(tr);
+      }
+      out.push(table);
+    } else out.push(el("p", "Class rankings will show once recruiting starts."));
+
+    out.push(el("h2", "Latest news"));
+    if (info.news.length) {
+      const ul = el("ul");
+      for (const n of info.news) {
+        const li = el("li", n.text, { className: n.bad ? "plain bad" : "plain" });
+        li.append(el("span", n.when, { className: "when" }));
+        ul.append(li);
+      }
+      out.push(ul);
+    } else out.push(el("p", "No commits, flips or decommits for the league's schools yet."));
+    return out;
+  }
+
+  function showCommits(c: RecruitingInfo["classes"][number]) {
+    const table = el("table");
+    for (const r of c.commits) {
+      const tr = el("tr"), who = el("td", r.name);
+      const facts = [r.position, r.transferFrom ? `transfer from ${r.transferFrom}` : r.rank ? `#${r.rank} nationally` : "", r.signed ? "signed" : "", r.devTrait ? `${r.devTrait} dev` : ""];
+      who.append(el("small", facts.filter(Boolean).join(", ")));
+      tr.append(who, el("td", `${r.stars}★`, { className: "num" }));
+      table.append(tr);
+    }
+    openSheet(`${c.name}'s class`, c.commits.length ? table : el("p", c.total ? "The names aren't available yet." : "No commits yet."));
+  }
+
+  /** A read-only dialog that opens scrolled to the top. */
+  function openSheet(title: string, body: HTMLElement) {
+    openDialog(title, [body], "Close");
+    $("dialog-close").focus({ preventScroll: true });
+    dialog.scrollTop = 0;
   }
 
   function drawInfo(info: LeagueInfo): HTMLElement[] {
@@ -287,9 +345,7 @@ export function mountApp(backend: Backend) {
       tr.append(what, el("td", g.result ?? "", { className: "num" }));
       table.append(tr);
     }
-    openDialog(`${name}, ${info.season}`, [games.length ? table : el("p", "No games on the schedule yet.")], "Close");
-    $("dialog-close").focus();
-    dialog.scrollTop = 0;
+    openSheet(`${name}, ${info.season}`, games.length ? table : el("p", "No games on the schedule yet."));
   }
 
   // -- Controls --------------------------------------------------------------
@@ -346,7 +402,7 @@ export function mountApp(backend: Backend) {
       const next = await backend.load();
       // An action that started meanwhile has the newer answer.
       if (!busy) { view = next; draw(); }
-      if (tab === "league") void loadInfo();
+      loadTab();
     } catch (e) {
       if (view) drawTimes(view);
       notice(view ? "Can't reach the league page right now. Showing the last list." : e instanceof Error ? e.message : "Can't load the league. Try again soon.", true);

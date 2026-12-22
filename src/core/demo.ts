@@ -2,6 +2,7 @@
 import type { Game, LeagueRecord, Member, Snapshot, Week } from "./types.ts";
 
 import type { LeagueData, SeasonGame } from "./info.ts";
+import type { Commit, NewsItem, RecruitingData } from "./recruiting.ts";
 
 const MIN = 60_000;
 
@@ -103,4 +104,39 @@ export function demoLeagueData(rec: LeagueRecord): LeagueData {
       return { memberId: id(i), conference: conferences[i], wins, losses, record: `${wins}-${losses}`, confRecord: `${confWins}-${confLosses}`, rank: losses > 2 ? 0 : 2 + losses * 6 + i };
     }),
   };
+}
+
+/** Made-up recruits. The same ones every time, so the page doesn't jump around. */
+export function demoRecruiting(): RecruitingData {
+  const first = ["Jalen", "Cade", "Trey", "Malik", "Owen", "Deshawn", "Luke", "Isaiah", "Bryce", "Xavier", "Cole"];
+  const last = ["Whitfield", "Barnes", "Okafor", "Hollis", "Merritt", "Dunn", "Pryor", "Castillo", "Vance", "Lott"];
+  const positions = ["QB", "WR", "CB", "LT", "HB", "DT", "FS", "TE", "MIKE"];
+  const commits: Record<string, Commit[]> = {};
+  const classes = people.map(([, team], i) => {
+    const list = Array.from({ length: 5 + ((i * 3) % 7) }, (_, k): Commit => {
+      const n = i * 13 + k * 7;
+      const stars = k === 0 && i % 3 === 0 ? 5 : k < 4 ? 4 : 3;
+      return {
+        name: `${first[n % first.length]} ${last[(n * 3 + i) % last.length]}`, position: positions[n % positions.length], stars,
+        rank: (5 - stars) * 60 + k * 12 + i + 3, signed: false, transferFrom: null, devTrait: null,
+      };
+    });
+    commits[id(i)] = list;
+    const count = (s: number) => list.filter((c) => c.stars === s).length;
+    return { memberId: id(i), team, conference: "", confRank: 0, points: 0, total: list.length, five: count(5), four: count(4), three: count(3), rank: 0 };
+  });
+  const value = (c: (typeof classes)[number]) => c.five * 5 + c.four * 3 + c.three;
+  [...classes].sort((x, y) => value(y) - value(x)).forEach((c, k) => { c.rank = 2 + k * 5; });
+  const pick = (i: number, k: number) => {
+    const { name, position, stars, rank } = commits[id(i)][k];
+    return { name, position, stars, rank, transfer: false };
+  };
+  const news: NewsItem[] = [
+    { ...pick(0, 0), when: "Week 6", kind: "flip", to: "Texas", from: "Ohio State" },
+    { ...pick(5, 1), when: "Week 6", kind: "commit", to: "LSU", from: null },
+    { ...pick(3, 4), when: "Week 5", kind: "decommit", to: null, from: "Miami" },
+    { ...pick(2, 2), when: "Week 5", kind: "commit", to: "Miami", from: null },
+    { ...pick(6, 0), when: "Week 4", kind: "flip", to: "Penn State", from: "Wisconsin" },
+  ];
+  return { classes, commits, news };
 }

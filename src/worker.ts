@@ -1,11 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
 import { DynastyClient } from "cfb27-dynasty";
 import page from "../dist/app.html";
-import { demoLeagueData, demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
+import { demoLeagueData, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
 import { buildInfo, type LeagueData, type LeagueInfo } from "./core/info.ts";
+import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
 import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
-import { fetchLeague, toLeagueData, toSeason, toSnapshot } from "./dynasty-api.ts";
+import { fetchLeague, fetchRecruiting, toLeagueData, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
 
 interface Env {
   LEAGUE: DurableObjectNamespace<League>;
@@ -32,11 +33,15 @@ interface Saved {
   rec: LeagueRecord;
 }
 
-interface Extras {
+type Page<T> = { page: T } | { error: string };
+
+interface Kept<T> {
   /** The game update this was read after. */
   syncedAt: number;
-  data: LeagueData;
+  data: T;
 }
+
+const NOT_CONNECTED = "The league isn't connected yet. Try again in a few minutes.";
 
 /** Dynasty API only re-serves its last sync, so asking more often gains little. */
 const ASK_EVERY_MS = 2 * 60_000;
@@ -45,7 +50,8 @@ const ASK_EVERY_MS = 2 * 60_000;
 export class League extends DurableObject<Env> {
   private client?: DynastyClient;
   private asking?: Promise<string | null>;
-  private askingExtras?: Promise<Extras | undefined>;
+  /** Fetches under way, so people opening a tab together share one. */
+  private fetching = new Map<string, Promise<unknown>>();
 
   private get source(): Saved["source"] {
     return this.env.DYNASTY_API_KEY ? "api" : "demo";
@@ -97,58 +103,83 @@ export class League extends DurableObject<Env> {
       await this.asking;
       s = await this.saved();
     }
-    if (!s) return { error: "The league isn't connected yet. Try again in a few minutes." };
+    if (!s) return { error: NOT_CONNECTED };
     return { view: buildView(s.rec, role, Date.now()) };
   }
 
-  /** Everything on the League tab. Separate from the week screen, so trouble here can't affect it. */
-  async info(): Promise<{ info: LeagueInfo } | { error: string }> {
-    const s = await this.saved();
-    if (!s) return { error: "The league isn't connected yet. Try again in a few minutes." };
-    if (s.source === "demo") return { info: buildInfo(s.rec, demoLeagueData(s.rec)) };
-    let extras = await this.ctx.storage.get<Extras>("extras");
-    // Fetch again only when the game has sent something new.
-    if (!extras || extras.syncedAt !== s.rec.snapshot.syncedAt) {
-      this.askingExtras ??= this.askExtras(s.rec.snapshot.syncedAt).finally(() => (this.askingExtras = undefined));
-      extras = (await this.askingExtras) ?? extras;
+  /**
+   * Something read from Dynasty API once per game update and kept. Used by the
+   * other tabs, apart from the week screen, so trouble there can't affect it.
+   */
+  private async perUpdate<T>(key: string, syncedAt: number, fetchIt: () => Promise<{ data: T; complete: boolean }>): Promise<T | undefined> {
+    const kept = await this.ctx.storage.get<Kept<T>>(key);
+    if (kept?.syncedAt === syncedAt) return kept.data;
+    let going = this.fetching.get(key) as Promise<T | undefined> | undefined;
+    if (!going) {
+      going = (async () => {
+        try {
+          const { data, complete } = await fetchIt();
+          // Not kept when something is missing, so the next visit tries again.
+          if (complete) await this.ctx.storage.put(key, { syncedAt, data } satisfies Kept<T>);
+          return data;
+        } catch (e) {
+          console.error(`Dynasty API, ${key}:`, e instanceof Error ? e.message : e);
+          return undefined;
+        }
+      })().finally(() => this.fetching.delete(key));
+      this.fetching.set(key, going);
     }
-    if (!extras) return { error: "Standings and schedules aren't available right now. Try again in a few minutes." };
-    return { info: buildInfo(s.rec, extras.data) };
+    return (await going) ?? kept?.data;
   }
 
-  private async askExtras(syncedAt: number): Promise<Extras | undefined> {
-    try {
+  async info(): Promise<Page<LeagueInfo>> {
+    const s = await this.saved();
+    if (!s) return { error: NOT_CONNECTED };
+    if (s.source === "demo") return { page: buildInfo(s.rec, demoLeagueData(s.rec)) };
+    const data = await this.perUpdate("extras", s.rec.snapshot.syncedAt, () => this.askLeagueData());
+    if (!data) return { error: "Standings and schedules aren't available right now. Try again in a few minutes." };
+    return { page: buildInfo(s.rec, data) };
+  }
+
+  async recruiting(): Promise<Page<RecruitingInfo>> {
+    const s = await this.saved();
+    if (!s) return { error: NOT_CONNECTED };
+    if (s.source === "demo") return { page: buildRecruiting(s.rec, demoRecruiting()) };
+    const data = await this.perUpdate("recruiting", s.rec.snapshot.syncedAt, async () => {
       const client = this.api();
-      const [current, standings] = await Promise.all([fetchLeague(client), client.listStandings()]);
-      const missing: number[] = [];
-      const past = await Promise.all(
-        current.league.seasons.filter((y) => y < current.period.season).map(async (season) => {
-          // A finished season never changes, so it is only read once.
-          const key = `season:${season}`;
-          const kept = await this.ctx.storage.get<LeagueData["seasons"][number]>(key);
-          if (kept) return kept;
-          const games = await client.listSchedule({ season, user_games: true }).then((r) => r.data, (e) => {
-            console.error(`Dynasty API, season ${season}:`, e);
-            missing.push(season);
-          });
-          if (!games) return null;
-          const fresh = { season, games: toSeason(games, season) };
-          await this.ctx.storage.put(key, fresh);
-          return fresh;
-        }));
-      const extras: Extras = { syncedAt, data: toLeagueData(current, standings.data, past.filter((p) => p !== null), missing.sort()) };
-      // Not kept when something is missing, so the next visit tries again.
-      if (!missing.length) await this.ctx.storage.put("extras", extras);
-      return extras;
-    } catch (e) {
-      console.error("Dynasty API, League tab:", e instanceof Error ? e.message : e);
-      return undefined;
-    }
+      const [found, members] = await Promise.all([fetchRecruiting(client), client.listMembers()]);
+      const keys = new Map(members.data.map((m) => [m.team_key, String(m.user_id)]));
+      return { data: toRecruiting(found, s.rec.snapshot.members, keys), complete: true };
+    });
+    if (!data) return { error: "Recruiting isn't available right now. Try again in a few minutes." };
+    return { page: buildRecruiting(s.rec, data) };
+  }
+
+  private async askLeagueData(): Promise<{ data: LeagueData; complete: boolean }> {
+    const client = this.api();
+    const [current, standings] = await Promise.all([fetchLeague(client), client.listStandings()]);
+    const missing: number[] = [];
+    const past = await Promise.all(
+      current.league.seasons.filter((y) => y < current.period.season).map(async (season) => {
+        // A finished season never changes, so it is only read once.
+        const key = `season:${season}`;
+        const kept = await this.ctx.storage.get<LeagueData["seasons"][number]>(key);
+        if (kept) return kept;
+        const games = await client.listSchedule({ season, user_games: true }).then((r) => r.data, (e) => {
+          console.error(`Dynasty API, season ${season}:`, e);
+          missing.push(season);
+        });
+        if (!games) return null;
+        const fresh = { season, games: toSeason(games, season) };
+        await this.ctx.storage.put(key, fresh);
+        return fresh;
+      }));
+    return { data: toLeagueData(current, standings.data, past.filter((p) => p !== null), missing.sort()), complete: !missing.length };
   }
 
   async act(action: Action | { type: "simulate"; what: string }, role: Role): Promise<Result> {
     const s = await this.saved();
-    if (!s) return { error: "The league isn't connected yet. Try again in a few minutes." };
+    if (!s) return { error: NOT_CONNECTED };
     const now = Date.now();
     let rec: LeagueRecord;
     try {
@@ -204,9 +235,9 @@ export default {
       const result = (await league.view(role)) as Result;
       return "error" in result ? json(result, 503) : json(result.view);
     }
-    if (path === "info" && req.method === "GET") {
-      const result = (await league.info()) as { info: LeagueInfo } | { error: string };
-      return "error" in result ? json(result, 503) : json(result.info);
+    if ((path === "info" || path === "recruiting") && req.method === "GET") {
+      const result = (await (path === "info" ? league.info() : league.recruiting())) as Page<unknown>;
+      return "error" in result ? json(result, 503) : json(result.page);
     }
     if (path === "act" && req.method === "POST") {
       // Requiring JSON stops other sites from posting here with a plain form.

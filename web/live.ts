@@ -1,5 +1,6 @@
 // The real page: talks to the server that sent it.
 import type { LeagueInfo } from "../src/core/info.ts";
+import type { RecruitingInfo } from "../src/core/recruiting.ts";
 import type { View } from "../src/core/types.ts";
 import { mountApp, type Backend } from "./app.ts";
 
@@ -20,6 +21,7 @@ async function call<T = View>(path: string, init?: RequestInit): Promise<T> {
 const backend: Backend = {
   load: () => call("view"),
   info: () => call<LeagueInfo>("info"),
+  recruiting: () => call<RecruitingInfo>("recruiting"),
   act: (action) => call("act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(action) }),
 };
 if (document.documentElement.dataset.demo !== undefined)

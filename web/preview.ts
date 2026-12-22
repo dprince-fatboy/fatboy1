@@ -1,6 +1,7 @@
 // The made-up league with no server: everything happens in this browser.
-import { demoLeagueData, demoSnapshot, nextDemoSnapshot } from "../src/core/demo.ts";
+import { demoLeagueData, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "../src/core/demo.ts";
 import { buildInfo } from "../src/core/info.ts";
+import { buildRecruiting } from "../src/core/recruiting.ts";
 import { act, buildView, ingest, newRecord } from "../src/core/league.ts";
 import type { LeagueRecord, Role } from "../src/core/types.ts";
 import { mountApp } from "./app.ts";
@@ -17,6 +18,7 @@ const view = async () => buildView(rec, role, Date.now());
 
 mountApp({
   load: view,
+  recruiting: async () => buildRecruiting(rec, demoRecruiting()),
   info: async () => buildInfo(rec, demoLeagueData(rec)),
   act: async (a) => {
     if (a.type !== "simulate") rec = act(rec, a, role, Date.now());

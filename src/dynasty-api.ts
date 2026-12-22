@@ -1,8 +1,9 @@
 // Reads the real league from Dynasty API and turns it into a Snapshot.
 // Several fields are documented only as "string", so anything unrecognised is
 // an error or a logged warning rather than a guess shown as fact.
-import { DynastyClient, type Game as ApiGame, type League as ApiLeague, type Member as ApiMember, type Period, type Standing as ApiStanding } from "cfb27-dynasty";
+import { DynastyClient, type Game as ApiGame, type League as ApiLeague, type Member as ApiMember, type Period, type Recruit, type RecruitEvent, type RecruitingClass, type Standing as ApiStanding } from "cfb27-dynasty";
 import type { LeagueData, SeasonGame } from "./core/info.ts";
+import { schoolKey, type Commit, type NewsItem, type RecruitingData } from "./core/recruiting.ts";
 import type { Game, Snapshot, Week } from "./core/types.ts";
 
 export interface ApiData {
@@ -25,6 +26,12 @@ function weekName(text: string): string {
   const name = text.trim().toLowerCase().replace(/^20\d\d\s+/, "").replace(/\s+/g, " ");
   const n = name.match(/^(?:wk|week)?\.? ?(\d+)$/)?.[1];
   return n === undefined ? name : `wk ${Number(n)}`;
+}
+
+/** How a week reads on the page: "Week 6", or the stage's own name. */
+function weekLabel(text: string): string {
+  const n = weekName(text).match(/^wk (\d+)$/)?.[1];
+  return n === undefined ? text.trim().replace(/^20\d\d\s+/, "") : `Week ${n}`;
 }
 
 /** "W 35-7" out of "W 35-7" or "W 35-7 vs 23 Miami"; null while the game is unplayed. */
@@ -93,7 +100,7 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
 
   const week: Week = {
     id: String(period.id),
-    label: n === undefined ? period.season_text.replace(/^20\d\d\s+/, "") : `Week ${n}`,
+    label: weekLabel(period.season_text),
     games: index === null ? [] : gamesIn(index),
     // A numbered week always has games, and an opponent means someone has one.
     ...(index === null && (n !== undefined || anyOpponent ? { gamesUnknown: true } : { noGames: true })),
@@ -159,4 +166,65 @@ export function toLeagueData(d: ApiData, standings: ApiStanding[], past: LeagueD
     seasons: [{ season, games: current }, ...past],
     missing,
   };
+}
+
+export interface ApiRecruiting {
+  classes: RecruitingClass[];
+  recruits: Recruit[];
+  events: RecruitEvent[];
+}
+
+export async function fetchRecruiting(client: DynastyClient): Promise<ApiRecruiting> {
+  // National lists, so they get longer to arrive than the week screen's calls.
+  const slow = { timeoutMs: 20_000 };
+  const [classes, recruits, events] = await Promise.all([
+    client.listRecruitingClasses({ type: "overall" }, slow),
+    client.listRecruits({ type: "overall", committed: true }, slow),
+    client.listRecruitCommits({ type: "overall" }, slow),
+  ]);
+  return { classes: classes.data ?? [], recruits: recruits.data ?? [], events: events.data ?? [] };
+}
+
+/** Keeps only what involves the league's own schools; the national lists run to thousands. */
+export function toRecruiting(d: ApiRecruiting, members: { id: string; team: string }[], teamKeys: Map<number, string>): RecruitingData {
+  const teamOf = new Map(members.map((m) => [m.id, m.team]));
+  // The class list may spell a school differently from the member list.
+  const schools = new Map(members.map((m) => [schoolKey(m.team), m.id]));
+  const mine = d.classes.flatMap((c) => {
+    const memberId = teamKeys.get(c.team_key);
+    if (!memberId || !teamOf.has(memberId)) return [];
+    schools.set(schoolKey(c.name), memberId);
+    return [{
+      memberId, team: teamOf.get(memberId)!, rank: c.rank, conference: c.conference, confRank: c.conference_rank, points: c.points,
+      total: c.commits.total, five: c.commits.five_star, four: c.commits.four_star, three: c.commits.three_star,
+    }];
+  });
+  const plain = (school: string) => teamOf.get(schools.get(schoolKey(school)) ?? "") ?? school;
+
+  const commits: Record<string, Commit[]> = {};
+  for (const r of d.recruits) {
+    const id = r.school && schools.get(schoolKey(r.school.name));
+    if (!id) continue;
+    (commits[id] ??= []).push({
+      name: r.name, position: r.position, stars: r.stars, rank: r.national_rank, signed: r.signed,
+      transferFrom: r.transfer ? (r.transfer_from?.name ?? "another school") : null, devTrait: r.dev_trait,
+    });
+  }
+  for (const list of Object.values(commits))
+    list.sort((x, y) => y.stars - x.stars || (x.rank || 9999) - (y.rank || 9999));
+
+  const news = d.events.flatMap((e): NewsItem[] => {
+    const to = e.school ? plain(e.school.name) : null;
+    const from = e.previous_school ? plain(e.previous_school) : null;
+    const kind = e.kind === "commit" && from ? "flip" : e.kind;
+    const known = (kind === "decommit" && from) || ((kind === "commit" || kind === "sign" || kind === "flip") && to);
+    // A signing's previous school, if any, was already reported as a flip.
+    const left = kind === "sign" ? null : from;
+    if (!known || ![to, left].some((s) => s && schools.has(schoolKey(s)))) return [];
+    return [{
+      when: weekLabel(e.season_text), kind: kind as NewsItem["kind"], to, from: left,
+      name: e.name, position: e.position, stars: e.stars, rank: e.national_rank, transfer: e.transfer,
+    }];
+  });
+  return { classes: mine, commits, news: news.slice(0, 200) };
 }

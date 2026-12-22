@@ -34,6 +34,7 @@ Run `npm run dev`, then open `/l/<LEAGUE_CODE>` for the league page or
 
 - `src/core/league.ts`: every rule about who counts as played, ready or waiting
 - `src/core/info.ts`: the League tab (standings, next week, head-to-head)
+- `src/core/recruiting.ts`: the Recruiting tab
 - `src/core/demo.ts`: the made-up league
 - `src/dynasty-api.ts`: turns Dynasty API data into what the page needs
 - `src/worker.ts`: the server
