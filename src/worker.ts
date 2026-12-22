@@ -125,7 +125,7 @@ export class League extends DurableObject<Env> {
         trackerName: this.env.TRACKER_NAME ?? "",
         syncEveryMs: (Number(this.env.SYNC_MINUTES) || 1440) * 60_000,
       });
-      update = (rec) => (rec ? ingest(rec, snapshot) : newRecord(snapshot));
+      update = (rec) => (rec ? ingest(rec, snapshot, Date.now()) : newRecord(snapshot));
     } catch (e) {
       problem = e instanceof Error ? e.message : String(e);
       console.error("Dynasty API:", problem);
@@ -545,7 +545,7 @@ export class League extends DurableObject<Env> {
       rec =
         action?.type !== "simulate" || s.source !== "demo" ? act(s.rec, action as Action, role, now)
         : action.what === "outage" ? { ...s.rec, snapshot: { ...s.rec.snapshot, syncFailed: true } }
-        : ingest(s.rec, nextDemoSnapshot(s.rec, now));
+        : ingest(s.rec, nextDemoSnapshot(s.rec, now), now);
     } catch (e) {
       if (e instanceof ActionError) return { error: e.message };
       throw e;

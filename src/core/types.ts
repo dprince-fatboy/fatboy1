@@ -63,12 +63,24 @@ export interface Tap {
   at: number;
 }
 
+/** Regular advance times. */
+export interface Schedule {
+  /** 0 is Sunday. */
+  days: number[];
+  /** "21:00" on the clocks in `zone`. */
+  time: string;
+  zone: string;
+}
+
 export interface LeagueRecord {
   snapshot: Snapshot;
   taps: Tap[];
   deadline: number | null;
+  schedule?: Schedule | null;
+  /** This week's scheduled deadline, even if the commissioner picked another. */
+  automatic?: number | null;
   /** Set by "We advanced" until a sync shows a new week. */
-  advance: { fromWeekId: string; previous: { taps: Tap[]; deadline: number | null } } | null;
+  advance: { fromWeekId: string; previous: { taps: Tap[]; deadline: number | null; automatic?: number | null } } | null;
 }
 
 export type Role = "player" | "commissioner";
@@ -77,6 +89,8 @@ export type Action =
   | { type: "mark"; weekKey: string; memberId: string; byId: string }
   | { type: "unmark"; weekKey: string; memberId: string }
   | { type: "setDeadline"; weekKey: string; at: number | null }
+  | { type: "setSchedule"; weekKey: string; schedule: Schedule | null }
+  | { type: "backToSchedule"; weekKey: string }
   | { type: "advance"; weekKey: string }
   | { type: "undoAdvance"; weekKey: string };
 
@@ -112,6 +126,10 @@ export interface View {
   syncedAt: number;
   freshness: "ok" | "stale" | "failed";
   role: Role;
+  /** Regular advance times, for the commissioner. */
+  schedule?: Schedule | null;
+  /** The commissioner picked a different time for this week. */
+  overridden?: boolean;
   /** How the group chat posts are doing, for the commissioner. */
   chat?: string;
   /** Who has notifications on, for the commissioner only. */

@@ -42,6 +42,7 @@ Run `npm run dev`, then open `/l/<LEAGUE_CODE>` for the league page or
 - `src/core/alerts.ts`: who gets which phone notification
 - `src/push.ts`, `src/sw.ts`, `web/phone.ts`, `web/news.ts`: sending notifications, showing them, turning them on, and keeping them at the top of the page
 - `src/core/finals.ts`: final scores in words
+- `src/core/schedule.ts`: automatic advance times
 - `src/core/recap.ts`: the weekly recap
 - `src/core/yearbook.ts`: a season on one page
 - `src/core/recruiting.ts`: the Recruiting tab

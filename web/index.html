@@ -46,6 +46,16 @@
           <button type="submit">Save deadline</button>
           <button type="button" id="deadline-clear" class="plain">Clear</button>
         </div>
+        <p id="auto-note" hidden></p>
+        <button type="button" id="auto-back" class="plain" hidden>Back to automatic</button>
+      </form>
+      <form id="auto-form">
+        <h3>Automatic advance times</h3>
+        <p id="auto-status"></p>
+        <div id="auto-days" role="group" aria-label="Days"></div>
+        <label for="auto-time">Time</label>
+        <input id="auto-time" type="time" value="21:00" required>
+        <div class="line"><button type="submit" id="auto-save"></button><button type="button" id="auto-off" class="plain">Turn off</button></div>
       </form>
       <div class="line"><button type="button" id="advance"></button><button type="button" id="undo-advance" class="plain">Go back to last week</button></div>
       <form id="announce" hidden>

@@ -40,7 +40,7 @@ mountApp({
     return view();
   },
   demoButtons: [
-    { label: "Game sends an update", run: async () => { rec = ingest(rec, nextDemoSnapshot(rec, Date.now())); return view(); } },
+    { label: "Game sends an update", run: async () => { rec = ingest(rec, nextDemoSnapshot(rec, Date.now()), Date.now()); return view(); } },
     { label: "Updates stop working", run: async () => { rec = { ...rec, snapshot: { ...rec.snapshot, syncFailed: true } }; return view(); } },
     { label: "Switch commissioner view on or off", run: async () => { role = role === "player" ? "commissioner" : "player"; return view(); } },
     { label: "Start over", run: async () => { rec = start(); return view(); } },

@@ -274,6 +274,7 @@ export function mountApp(backend: Backend) {
     const input = $<HTMLInputElement>("deadline-input");
     if (document.activeElement !== input) input.value = v.deadline ? toLocalInput(v.deadline) : "";
     $("deadline-clear").hidden = !v.deadline;
+    drawSchedule(v);
   }
 
   function drawTimes(v: View) {
@@ -777,6 +778,44 @@ export function mountApp(backend: Backend) {
       box.select();
     }
   };
+  // -- Automatic advance times ----------------------------------------------
+  const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const dayBoxes = DAYS.map((day, i) => {
+    const label = el("label", "", { className: "day" }), input = Object.assign(document.createElement("input"), { type: "checkbox", checked: [1, 3, 5].includes(i) });
+    input.setAttribute("aria-label", day);
+    label.append(input, el("span", day.slice(0, 3)));
+    $("auto-days").append(label);
+    return input;
+  });
+  let shownSchedule: string | undefined;
+  function drawSchedule(v: View) {
+    const s = v.schedule;
+    $("auto-note").hidden = !s;
+    $("auto-note").textContent = v.overridden ? "Changed for this week only. The next week goes back to automatic." : "Set automatically. Save a different time to change only this week.";
+    $("auto-back").hidden = !v.overridden;
+    $("auto-off").hidden = !s;
+    $("auto-save").textContent = s ? "Save changes" : "Turn on";
+    const clock = (time: string) => new Date(`2000-01-01T${time}`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    $("auto-status").textContent = s
+      ? `On: ${new Intl.ListFormat("en").format(s.days.map((d) => DAYS[d]))} at ${clock(s.time)}.`
+      : "Off. Turn this on to have the next advance set for you each week.";
+    // Only when it changed, so a refresh can't undo what's being picked.
+    const key = JSON.stringify(s);
+    if (s && key !== shownSchedule) {
+      dayBoxes.forEach((b, i) => (b.checked = s.days.includes(i)));
+      $<HTMLInputElement>("auto-time").value = s.time;
+    }
+    shownSchedule = key;
+  }
+  $("auto-form").onsubmit = (e) => {
+    e.preventDefault();
+    const days = DAYS.flatMap((_, i) => (dayBoxes[i].checked ? [i] : []));
+    const schedule = { days, time: $<HTMLInputElement>("auto-time").value, zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    void send({ type: "setSchedule", weekKey: view!.weekKey, schedule });
+  };
+  $("auto-off").onclick = () => void send({ type: "setSchedule", weekKey: view!.weekKey, schedule: null });
+  $("auto-back").onclick = () => void send({ type: "backToSchedule", weekKey: view!.weekKey });
+
   $("deadline-form").onsubmit = (e) => {
     e.preventDefault();
     const at = new Date($<HTMLInputElement>("deadline-input").value).getTime();
@@ -787,7 +826,7 @@ export function mountApp(backend: Backend) {
   $("advance").onclick = () => {
     const v = view!;
     openDialog(`Start ${v.nextWeekLabel ?? "the next week"}?`, [
-      el("p", "Everyone goes back to “Haven't played” and the deadline clears. You can go back if this was a mistake."),
+      el("p", `Everyone goes back to “Haven't played” and ${view!.schedule ? "the next automatic advance time is set" : "the deadline clears"}. You can go back if this was a mistake.`),
       el("button", "Start the week", { type: "button", onclick: () => { dialog.close(); void send({ type: "advance", weekKey: v.weekKey }); } }),
     ]);
   };

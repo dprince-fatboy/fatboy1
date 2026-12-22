@@ -1,5 +1,6 @@
 // Every rule about who counts as played, ready or waiting. No I/O here, so the
 // server, the in-browser preview and the tests all run exactly the same code.
+import { backToSchedule, forNewWeek, movePastMissed, validSchedule } from "./schedule.ts";
 import type { Action, Game, LeagueRecord, Member, Role, Row, Side, Snapshot, View, Week } from "./types.ts";
 
 /** An action that can't be done; the message is shown to the person. */
@@ -74,6 +75,7 @@ export function buildView(rec: LeagueRecord, role: Role, now: number): View {
     nextWeekLabel: rec.advance ? null : (s.nextWeek?.label ?? null),
     startedByHand: !!rec.advance,
     deadline: rec.deadline,
+    ...(role === "commissioner" && { schedule: rec.schedule ?? null, overridden: !!rec.schedule && rec.deadline !== rec.automatic }),
     syncedAt: s.syncedAt,
     freshness: s.syncFailed ? "failed" : now - s.syncedAt > 2 * s.syncEveryMs ? "stale" : "ok",
     role,
@@ -106,13 +108,24 @@ export function act(rec: LeagueRecord, action: Action, role: Role, now: number):
         throw new ActionError("Pick a deadline within the next year.");
       return { ...rec, deadline: at };
     }
+    case "setSchedule": {
+      requireCommissioner(role);
+      const { schedule } = action;
+      if (schedule === null) return { ...rec, schedule: null, automatic: null };
+      if (!validSchedule(schedule)) throw new ActionError("Pick at least one day and a time.");
+      const { days, time, zone } = schedule;
+      return backToSchedule({ ...rec, schedule: { days, time, zone }, automatic: null }, now);
+    }
+    case "backToSchedule":
+      requireCommissioner(role);
+      return backToSchedule(rec, now);
     case "advance":
       requireCommissioner(role);
       if (rec.advance) throw new ActionError("The new week has already started.");
-      return {
-        ...rec, taps: [], deadline: null,
-        advance: { fromWeekId: rec.snapshot.week.id, previous: { taps: rec.taps, deadline: rec.deadline } },
-      };
+      return forNewWeek({
+        ...rec, taps: [],
+        advance: { fromWeekId: rec.snapshot.week.id, previous: { taps: rec.taps, deadline: rec.deadline, automatic: rec.automatic } },
+      }, now);
     case "undoAdvance":
       requireCommissioner(role);
       return rec.advance ? { ...rec, ...rec.advance.previous, advance: null } : rec;
@@ -126,14 +139,14 @@ function requireCommissioner(role: Role) {
 }
 
 /** Take in what the game just told us. */
-export function ingest(rec: LeagueRecord, snapshot: Snapshot): LeagueRecord {
+export function ingest(rec: LeagueRecord, snapshot: Snapshot, now = snapshot.syncedAt): LeagueRecord {
   if (snapshot.syncedAt < rec.snapshot.syncedAt)
     // Older data adds nothing, except that updates have started failing.
     return snapshot.syncFailed ? { ...rec, snapshot: { ...rec.snapshot, syncFailed: true } } : rec;
-  if (snapshot.week.id === rec.snapshot.week.id) return { ...rec, snapshot };
+  if (snapshot.week.id === rec.snapshot.week.id) return movePastMissed({ ...rec, snapshot }, now);
   // The game caught up with "We advanced": taps and deadline already belong to this week.
   if (rec.advance) return { ...rec, snapshot, advance: null };
-  return newRecord(snapshot);
+  return forNewWeek({ ...newRecord(snapshot), schedule: rec.schedule }, now);
 }
 
 const list = (names: string[]) =>
