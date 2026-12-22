@@ -348,7 +348,7 @@ const headLinks = (base: string) =>
   `<meta name="apple-mobile-web-app-title" content="Dynasty"><meta name="theme-color" content="${LEATHER}">`;
 const manifest = (base: string, role: Role) => ({
   name: role === "commissioner" ? "Dynasty Commissioner" : "Dynasty", short_name: role === "commissioner" ? "Commish" : "Dynasty",
-  id: base, start_url: base, scope: base, display: "standalone", background_color: LEATHER, theme_color: LEATHER,
+  id: base, start_url: base, scope: base, display: "standalone", background_color: "#23130b", theme_color: LEATHER,
   icons: [192, 512].flatMap((n) => ["any", "maskable"].map((purpose) => ({ src: `${base}/icon-${n}.png`, sizes: `${n}x${n}`, type: "image/png", purpose }))),
 });
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
