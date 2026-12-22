@@ -73,6 +73,11 @@ button.name { background: transparent; border: 0; color: var(--ink); padding: 4p
 .race { font-weight: 700; }
 .race.users small { color: inherit; }
 .bad { border-left: 4px solid var(--flag); }
+button.box { background: transparent; border: 0; padding: 4px 0; min-height: 44px; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; white-space: nowrap; }
+#dialog h3 { font: 700 22px/1 var(--display); margin: 20px 0 4px; }
+#dialog summary { font-weight: 700; }
+#dialog details { margin: 0; border-bottom: 1px solid var(--line); }
+#dialog #dialog-body > button { margin-top: 16px; }
 .series { font: 700 26px/1 var(--display); white-space: nowrap; }
 .page details { margin: 0; border-bottom: 1px solid var(--line); }
 .page summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; }

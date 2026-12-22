@@ -42,8 +42,10 @@ it("has no next week once the commissioner has started it", () => {
 
 it("shows a season in order, using the member list for a result the schedule lacks", () => {
   const rec = newRecord(snap({ members: [m("a", { result: "W 35-7" })] }));
-  expect(buildInfo(rec, data()).schedules.a).toEqual([
-    { label: "Week 1", opponent: "at b U", result: "L 10-20" }, { label: "Week 2", opponent: "at cpu U", result: "W 35-7" },
+  const d = data();
+  d.seasons[0].games.forEach((x) => { x.box = `2038-${x.week}`; });
+  expect(buildInfo(rec, d).schedules.a).toEqual([
+    { label: "Week 1", opponent: "at b U", result: "L 10-20", box: "2038-1" }, { label: "Week 2", opponent: "at cpu U", result: "W 35-7", box: null },
   ]);
 });
 

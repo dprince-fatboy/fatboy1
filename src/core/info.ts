@@ -20,6 +20,8 @@ export interface SeasonGame {
   home: Side;
   away: Side;
   played: boolean;
+  /** Which box score to ask for, when there is one. */
+  box?: string;
 }
 
 export interface Standing {
@@ -54,7 +56,7 @@ export interface LeagueInfo {
   /** Seasons head-to-head should cover but couldn't load. */
   missing: number[];
   /** This season's games by user id. */
-  schedules: Record<string, { label: string; opponent: string; result: string | null }[]>;
+  schedules: Record<string, { label: string; opponent: string; result: string | null; box: string | null }[]>;
 }
 
 export function buildInfo(rec: LeagueRecord, data: LeagueData): LeagueInfo {
@@ -106,6 +108,7 @@ function scheduleFor(m: Member, data: LeagueData) {
         opponent: `${home ? "vs" : "at"} ${them.team}`,
         // The member list can know this week's result before the schedule does.
         result: (g.current && m.result) || (g.played ? score : null),
+        box: (g.played && g.box) || null,
       };
     });
 }

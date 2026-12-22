@@ -41,6 +41,8 @@ export interface Game {
   home: Side;
   away: Side;
   played: boolean;
+  /** Which box score to ask for, when there is one. */
+  box?: string;
 }
 
 export interface Side {
@@ -85,6 +87,8 @@ export interface Row {
   opponent: string | null;
   /** "W 41-10"; null until the game itself reports it. */
   result: string | null;
+  /** Which box score the result opens; null when there isn't one yet. */
+  box: string | null;
   /** Who tapped, when the status comes from a tap. */
   markedBy: string | null;
   /** The source's own words, for the commissioner to check a wrong status against. */

@@ -1,13 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { DynastyClient } from "cfb27-dynasty";
 import page from "../dist/app.html";
-import { demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
+import { demoBox, demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
+import type { BoxScore } from "./core/box.ts";
 import { buildInfo, type LeagueData, type LeagueInfo } from "./core/info.ts";
 import { buildPlayers, type PlayersInfo } from "./core/players.ts";
 import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
 import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
-import { boxScoreSample, fetchLeague, fetchPlayers, fetchRecruiting, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
+import { fetchBox, fetchLeague, fetchPlayers, fetchRecruiting, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
 
 interface Env {
   LEAGUE: DurableObjectNamespace<League>;
@@ -42,6 +43,7 @@ interface Kept<T> {
   data: T;
 }
 
+const NO_BOX = "Dynasty API doesn't have this box score yet. Try again after the next update.";
 const NOT_CONNECTED = "The league isn't connected yet. Try again in a few minutes.";
 
 /** Dynasty API only re-serves its last sync, so asking more often gains little. */
@@ -134,14 +136,16 @@ export class League extends DurableObject<Env> {
       })().finally(() => this.fetching.delete(key));
       this.fetching.set(key, going);
     }
-    return (await going) ?? kept?.data;
+    // null means the answer was "not there yet"; undefined means asking failed.
+    const got = await going;
+    return got ?? kept?.data ?? got;
   }
 
   async info(): Promise<Page<LeagueInfo>> {
     const s = await this.saved();
     if (!s) return { error: NOT_CONNECTED };
     if (s.source === "demo") return { page: buildInfo(s.rec, demoLeagueData(s.rec)) };
-    const data = await this.perUpdate("extras", s.rec.snapshot.syncedAt, () => this.askLeagueData());
+    const data = await this.perUpdate("league-v2", s.rec.snapshot.syncedAt, () => this.askLeagueData());
     if (!data) return { error: "Standings and schedules aren't available right now. Try again in a few minutes." };
     return { page: buildInfo(s.rec, data) };
   }
@@ -170,15 +174,19 @@ export class League extends DurableObject<Env> {
     return { page: buildPlayers(s.rec, data, role) };
   }
 
-  /** For the commissioner to send to whoever is building the box score screen. */
-  async boxScoreSample(): Promise<Page<{ text: string }>> {
+  async box(id: string, role: Role): Promise<Page<BoxScore>> {
     const s = await this.saved();
-    if (s?.source !== "api") return { page: { text: "The sample league has no box scores." } };
-    try {
-      return { page: { text: await boxScoreSample(this.api()) } };
-    } catch (e) {
-      return { error: `Couldn't get a box score. Reason: ${e instanceof Error ? e.message : e}` };
+    if (!s) return { error: NOT_CONNECTED };
+    if (s.source === "demo") {
+      const box = demoBox(s.rec, id);
+      return box ? { page: box } : { error: NO_BOX };
     }
+    const data = await this.perUpdate(`box:${id}`, s.rec.snapshot.syncedAt, async () => {
+      const box = await fetchBox(this.api(), id, s.rec.snapshot.members);
+      return { data: box, complete: !!box };
+    });
+    if (data === undefined) return this.unavailable(`box:${id}`, "This box score isn't", role);
+    return data ? { page: data } : { error: NO_BOX };
   }
 
   /** User ids by the team they coach. */
@@ -199,7 +207,7 @@ export class League extends DurableObject<Env> {
     const past = await Promise.all(
       current.league.seasons.filter((y) => y < current.period.season).map(async (season) => {
         // A finished season never changes, so it is only read once.
-        const key = `season:${season}`;
+        const key = `season-v2:${season}`;
         const kept = await this.ctx.storage.get<LeagueData["seasons"][number]>(key);
         if (kept) return kept;
         const games = await client.listSchedule({ season, user_games: true }).then((r) => r.data, (e) => {
@@ -276,8 +284,10 @@ export default {
       const result = (await (path === "info" ? league.info() : league[path](role))) as Page<unknown>;
       return "error" in result ? json(result, 503) : json(result.page);
     }
-    if (path === "box-score-sample" && role === "commissioner" && req.method === "GET") {
-      const result = (await league.boxScoreSample()) as Page<{ text: string }>;
+    if (path === "box" && req.method === "GET") {
+      const id = new URL(req.url).searchParams.get("id") ?? "";
+      if (!/^\d{4}-\d{1,12}$/.test(id)) return json({ error: NO_BOX }, 404);
+      const result = (await league.box(id, role)) as Page<unknown>;
       return "error" in result ? json(result, 503) : json(result.page);
     }
     if (path === "act" && req.method === "POST") {

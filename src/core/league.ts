@@ -57,6 +57,7 @@ function rowFor(rec: LeagueRecord, m: Member, role: Role): Row {
 
   return {
     id: m.id, name: m.name, team: m.team, status, result,
+    box: (played && game?.played && game.box) || null,
     opponent: side ? `${side.home ? "vs" : "at"} ${side.other.team}` : null,
     markedBy: status === "played" && tap ? (rec.snapshot.members.find((x) => x.id === tap.byId)?.name ?? null) : null,
     sourceNote: role === "commissioner" ? (m.sourceNote ?? null) : null,

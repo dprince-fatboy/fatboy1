@@ -1,7 +1,7 @@
 import type { Game, League, Member } from "cfb27-dynasty";
 import { expect, it } from "vitest";
 import { buildView, newRecord } from "../src/core/league.ts";
-import { shorten, toLeagueData, toSnapshot } from "../src/dynasty-api.ts";
+import { toLeagueData, toSnapshot } from "../src/dynasty-api.ts";
 
 const ISO = "2026-12-22T12:00:00Z";
 const period = (id: number, text: string) => ({ id, season: 2027, season_text: text, first_seen_at: ISO, last_seen_at: ISO });
@@ -111,11 +111,4 @@ it("labels the season from the week it's sure of, not the schedule's own numbers
 
 it("hides Dynasty API's shared accounts without any setup", () => {
   expect(map({ members: [member(1, { user_name: "pc-sync-01" }), member(2)] }).members.map((m) => m.tracker)).toEqual([true, false]);
-});
-
-it("shortens a box score only as far as needed", () => {
-  expect(shorten({ a: [1, 2, 3] }, 100)).toBe('{"a":[1,2,3]}');
-  const text = shorten({ players: Array.from({ length: 200 }, (_, i) => ({ name: `Player ${i}` })) }, 500);
-  expect(text.length).toBeLessThanOrEqual(500);
-  expect(JSON.parse(text).players.at(-1)).toMatch(/^\(\d+ more\)$/);
 });

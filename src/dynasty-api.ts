@@ -4,6 +4,7 @@
 import {
   DynastyApiError, DynastyClient, NotFoundError, type Game as ApiGame, type HeismanRank, type League as ApiLeague, type Member as ApiMember, type Period, type PlayerStat, type Recruit, type RecruitEvent, type RecruitingClass, type Standing as ApiStanding,
 } from "cfb27-dynasty";
+import { readBox, type BoxScore } from "./core/box.ts";
 import type { LeagueData, SeasonGame } from "./core/info.ts";
 import { BOARDS, type Board, type PlayersData } from "./core/players.ts";
 import { schoolKey, type Commit, type NewsItem, type RecruitingData } from "./core/recruiting.ts";
@@ -94,7 +95,7 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
   const side = (s: ApiGame["home"]) => ({ team: s.team, memberId: ids.has(s.user_id) ? String(s.user_id) : null, score: s.score });
   const season = d.games.filter((g) => g.season === period.season);
   const gamesIn = (index: number): Game[] =>
-    season.filter((g) => g.week === index).map((g) => ({ home: side(g.home), away: side(g.away), played: g.played }));
+    season.filter((g) => g.week === index).map((g) => ({ home: side(g.home), away: side(g.away), played: g.played, ...boxId(g) }));
 
   const name = weekName(period.season_text);
   const n = name.match(/^wk (\d+)$/)?.[1];
@@ -144,7 +145,7 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
 export function toSeason(games: ApiGame[], season: number, label: (g: ApiGame) => string = (g) => g.displayed_week): SeasonGame[] {
   const side = (s: ApiGame["home"]) => ({ team: s.team, memberId: s.user_id < 0 ? null : String(s.user_id), score: s.score });
   return games.filter((g) => g.season === season)
-    .map((g) => ({ week: g.week, label: label(g), home: side(g.home), away: side(g.away), played: g.played }));
+    .map((g) => ({ week: g.week, label: label(g), home: side(g.home), away: side(g.away), played: g.played, ...boxId(g) }));
 }
 
 export function toLeagueData(d: ApiData, standings: ApiStanding[], past: LeagueData["seasons"], missing: number[] = []): LeagueData {
@@ -316,29 +317,14 @@ export function toPlayers(d: ApiPlayers, teamKeys: Map<number, string>): Players
   return { heisman, leaders: { asOf: asOf(d.stats.period), boards, unmatched: missing.length && sent.length ? { boards: missing, sent } : null } };
 }
 
-const SAMPLE_CHARS = 14_000;
+/** Names a box score in links and storage: the season and the game's key. */
+const boxId = (g: ApiGame) => (g.has_box_score ? { box: `${g.season}-${g.key}` } : {});
 
-/**
- * One real box score as text, for working out its layout: Dynasty API doesn't
- * document it. Lists are shortened only as much as needed to fit in a message.
- */
-export async function boxScoreSample(client: DynastyClient): Promise<string> {
-  const games = (await client.listSchedule({ user_games: true })).data ?? [];
-  const played = games.filter((g) => g.played);
-  const newest = played.filter((g) => g.has_box_score).sort((x, y) => y.season - x.season || y.week - x.week)[0];
-  if (!newest) return `No box scores yet. User games played: ${played.length}.`;
-  const g = (await client.getGame(newest.key, { season: newest.season })).data;
-  const head = `${g.away.team} ${g.away.score} at ${g.home.team} ${g.home.score}, team keys ${g.away.team_key} and ${g.home.team_key}\n`;
-  if (!g.box_score) return `${head}Listed as having a box score, but none was sent.`;
-  return head + shorten(g.box_score, SAMPLE_CHARS);
-}
-
-export function shorten(value: unknown, max: number): string {
-  let text = "";
-  for (const keep of [Infinity, 40, 20, 10, 5, 2, 1]) {
-    text = JSON.stringify(value, (_, v) =>
-      Array.isArray(v) && v.length > keep ? [...v.slice(0, keep), `(${v.length - keep} more)`] : v);
-    if (text.length <= max) return text;
-  }
-  return `${text.slice(0, max)} (cut short)`;
+/** null when Dynasty API doesn't have this box score (yet). */
+export async function fetchBox(client: DynastyClient, id: string, members: { id: string; name: string }[]): Promise<BoxScore | null> {
+  const [season, key] = id.split("-").map(Number);
+  const game = (await ifCollected("box score", client.getGame(key, { season })))?.data;
+  if (!game?.box_score) return null;
+  const user = (userId: number) => members.find((m) => m.id === String(userId))?.name ?? null;
+  return readBox(game.box_score, { away: user(game.away.user_id), home: user(game.home.user_id) });
 }

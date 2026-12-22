@@ -1,4 +1,5 @@
 import { reminderText } from "../src/core/league.ts";
+import type { BoxScore } from "../src/core/box.ts";
 import type { LeagueInfo } from "../src/core/info.ts";
 import type { PlayersInfo } from "../src/core/players.ts";
 import type { RecruitingInfo } from "../src/core/recruiting.ts";
@@ -13,8 +14,8 @@ export interface Backend {
   info(): Promise<LeagueInfo>;
   /** Everything on the Recruiting tab. */
   recruiting(): Promise<RecruitingInfo>;
-  /** One raw box score, for the commissioner to pass on. */
-  boxScoreSample?(): Promise<string>;
+  /** One game's box score. */
+  box(id: string): Promise<BoxScore>;
   /** Everything on the Stats tab. */
   players(): Promise<PlayersInfo>;
   act(action: Action | DemoAction): Promise<View>;
@@ -128,7 +129,7 @@ export function mountApp(backend: Backend) {
       b.setAttribute("aria-label", undo ? `Undo ${r.name} marked as played` : `Mark ${r.name} as played`);
       b.onclick = () => (undo ? unmark(r.id) : mark(r.id));
       li.append(b);
-    } else if (r.result) li.append(el("span", r.result, { className: "result" }));
+    } else if (r.result) li.append(resultCell(r.result, r.box, r.name));
     return li;
   }
 
@@ -338,8 +339,8 @@ export function mountApp(backend: Backend) {
   }
 
   /** A read-only dialog that opens scrolled to the top. */
-  function openSheet(title: string, body: HTMLElement) {
-    openDialog(title, [body], "Close");
+  function openSheet(title: string, ...body: HTMLElement[]) {
+    openDialog(title, body, "Close");
     $("dialog-close").focus({ preventScroll: true });
     dialog.scrollTop = 0;
   }
@@ -388,31 +389,76 @@ export function mountApp(backend: Backend) {
     for (const g of games) {
       const tr = el("tr"), what = el("td", g.opponent);
       if (g.label) what.append(el("small", g.label));
-      tr.append(what, el("td", g.result ?? "", { className: "num" }));
+      const score = el("td", "", { className: "num" });
+      if (g.result) score.append(resultCell(g.result, g.box, `${name} ${g.opponent}`, () => showSeason(info, id, name)));
+      tr.append(what, score);
       table.append(tr);
     }
     openSheet(`${name}, ${info.season}`, games.length ? table : el("p", "No games on the schedule yet."));
   }
 
-  const sample = $<HTMLButtonElement>("sample");
-  sample.hidden = !backend.boxScoreSample;
-  sample.onclick = async () => {
-    sample.disabled = true;
-    const text = await backend.boxScoreSample!().catch((e) => (e instanceof Error ? e.message : String(e)));
-    sample.disabled = false;
-    const box = el("textarea", text, { readOnly: true, rows: 8 });
-    box.setAttribute("aria-label", "Box score sample");
-    const copy = el("button", "Copy", { type: "button" });
-    copy.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(text);
-        copy.textContent = "Copied";
-      } catch {
-        box.select();
-      }
+  // -- Box scores ------------------------------------------------------------
+  /** A result, as a button when there is a box score behind it. */
+  function resultCell(result: string, box: string | null, whose: string, back?: () => void): HTMLElement {
+    if (!box) return el("span", result, { className: "result" });
+    const b = el("button", result, { type: "button", className: "result box", onclick: () => void showBox(box, back) });
+    b.setAttribute("aria-label", `${result}, box score for ${whose}`);
+    return b;
+  }
+
+  let boxAsked = 0;
+  async function showBox(id: string, back?: () => void) {
+    const asked = ++boxAsked;
+    const backButton = back ? [el("button", "Back to the season", { type: "button", className: "plain", onclick: () => { boxAsked++; back(); } })] : [];
+    openSheet("Box score", el("p", "Loading"), ...backButton);
+    let title = "Box score", body: HTMLElement[];
+    try {
+      const b = await backend.box(id);
+      title = `${b.away.team} ${b.away.score}, ${b.home.team} ${b.home.score}`;
+      body = drawBox(b);
+    } catch (e) {
+      body = [el("p", e instanceof Error ? e.message : "Can't load this box score. Try again soon.")];
+    }
+    // Closed, or something else opened, while this was loading.
+    if (asked === boxAsked && dialog.open) openSheet(title, ...body, ...backButton);
+  }
+  dialog.addEventListener("close", () => boxAsked++);
+
+  function drawBox(b: BoxScore): HTMLElement[] {
+    const grid = (heads: string[], rows: (string | HTMLElement)[][]) => {
+      const table = el("table"), head = el("tr");
+      head.append(...heads.map((h, i) => el("th", h, { className: i ? "num" : "" })));
+      table.append(head, ...rows.map((cells) => {
+        const tr = el("tr");
+        tr.append(...cells.map((c, i) => {
+          const td = el("td", "", { className: i ? "num" : "" });
+          td.append(c);
+          return td;
+        }));
+        return tr;
+      }));
+      return table;
     };
-    openDialog("Box score sample", [box, copy], "Close");
-  };
+    const named = (name: string, about: string) => {
+      const span = el("span", name);
+      if (about) span.append(el("small", about));
+      return span;
+    };
+    const teams = [b.away, b.home];
+    const quarters = b.home.quarters.map((_, i) => (i < 4 ? String(i + 1) : "OT"));
+    const out: HTMLElement[] = [
+      grid(["", ...quarters, "Final"], teams.map((t) => [
+        named(t.rank ? `#${t.rank} ${t.team}` : t.team, t.user ?? ""), ...t.quarters.map(String), el("strong", String(t.score)),
+      ])),
+    ];
+    if (b.teamStats.length) out.push(el("h3", "Team stats"), grid(["", b.away.team, b.home.team], b.teamStats.map((r) => [r.label, r.away, r.home])));
+    for (const s of b.sections) {
+      const d = el("details");
+      d.append(el("summary", s.title), grid(["", ...s.columns], s.rows.map((r) => [named(r.name, r.about), ...r.values])));
+      out.push(d);
+    }
+    return out;
+  }
 
   // -- Controls --------------------------------------------------------------
   $("me").onclick = () => view && askWho();

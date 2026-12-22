@@ -40,6 +40,13 @@ describe("status", () => {
     expect(status(rec, "d")).toMatchObject({ status: "bye", opponent: null });
   });
 
+  it("links a result to its box score only once the game is played", () => {
+    const done = { ...game("a", "b", [17, 20]), box: "2038-1" }, open = { ...game("c", "cpu1"), box: "2038-2" };
+    const rec = newRecord(snap({ week: week(6, [done, open]) }));
+    expect(["a", "b", "c", "d"].map((x) => status(rec, x).box)).toEqual(["2038-1", "2038-1", null, null]);
+    expect(status(advance(rec), "a").box).toBeNull();
+  });
+
   it("shows results from each side, own score first", () => {
     const rec = newRecord(snap({ week: week(6, [game("a", "b", [17, 20]), game("c", "cpu1", [7, 7])]) }));
     expect(status(rec, "a").result).toBe("L 17-20");

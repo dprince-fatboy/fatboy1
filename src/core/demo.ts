@@ -1,6 +1,7 @@
 // A made-up league, so the page can be tried before connecting a real one.
 import type { Game, LeagueRecord, Member, Snapshot, Week } from "./types.ts";
 
+import { readBox, type BoxScore, type RawBox } from "./box.ts";
 import type { LeagueData, SeasonGame } from "./info.ts";
 import { BOARDS, type PlayersData } from "./players.ts";
 import type { Commit, NewsItem, RecruitingData } from "./recruiting.ts";
@@ -30,7 +31,7 @@ function schedule(n: number): Week {
     const them = { team: cpu[(n * 3 + k) % cpu.length], memberId: null, score: 0 };
     games.push(k % 2 ? { away: user(i), home: them, played: false } : { away: them, home: user(i), played: false });
   });
-  return { id: String(n), label: `Week ${n}`, games };
+  return { id: String(n), label: `Week ${n}`, games: games.map((g, i) => ({ ...g, box: `2027-${n * 10 + i}` })) };
 }
 
 // Home scores are even and away scores odd, so nobody ties.
@@ -90,7 +91,7 @@ export function demoLeagueData(rec: LeagueRecord): LeagueData {
   const weekOf = (n: number, season: number): SeasonGame[] =>
     (season === 2027 && n === now ? rec.snapshot.week.games
       : schedule(n).games.map((g, i) => (season < 2027 || n < now ? play(g, n * (season - 2020) + i) : g)))
-      .map((g) => ({ ...g, week: n, label: `Week ${n}`, ...(season === 2027 && n === now && { current: true }) }));
+      .map((g, i) => ({ ...g, box: `${season}-${n * 10 + i}`, week: n, label: `Week ${n}`, ...(season === 2027 && n === now && { current: true }) }));
   const seasonOf = (season: number) => ({ season, games: Array.from({ length: Math.max(12, now) }, (_, i) => weekOf(i + 1, season)).flat() });
   const seasons = [2027, 2026, 2025].map(seasonOf);
   const conferences = ["SEC", "Big Ten", "ACC", "Big Ten", "Big 12", "SEC", "Big Ten", "SEC"];
@@ -177,4 +178,42 @@ export function demoPlayers(): PlayersData {
       }),
     },
   };
+}
+
+/** A made-up box score that adds up to the game's final score. */
+export function demoBox(rec: LeagueRecord, box: string): BoxScore | null {
+  const g = demoLeagueData(rec).seasons.flatMap((s) => s.games).find((x) => x.box === box && x.played);
+  if (!g) return null;
+  const seed = Number(box.split("-")[1]);
+  const names = ["J.Harden", "E.Sloan", "T.Whitaker", "Q.Gaines", "R.Boone", "B.Ellery", "M.Rhodes", "D.Kirby", "C.Mabry", "L.Pruitt"];
+  const Positions = ["QB", "HB", "WR", "TE", "MIKE", "CB", "K"];
+  const side = (s: Game["home"], k: number) => {
+    // As many field goals as leave a whole number of touchdowns.
+    const fg = Math.max(0, [0, 1, 2, 3, 4, 5, 6].findIndex((n) => s.score >= n * 3 && (s.score - n * 3) % 7 === 0));
+    const td = Math.floor((s.score - fg * 3) / 7), passTD = Math.ceil(td / 2), rushTD = td - passTD;
+    const pass = 180 + ((seed * 37 + k * 61) % 160), rush = 70 + ((seed * 23 + k * 47) % 130), att = 24 + ((seed + k * 3) % 12), done = att - 9;
+    const first = Math.ceil(td / 3) * 7, second = Math.min(s.score - first, Math.floor(td / 3) * 7), third = Math.min(s.score - first - second, fg * 3);
+    const seconds = 600 + (k ? 1 : -1) * ((seed * 17) % 140), picks = (seed + k) % 2;
+    const raw: RawBox["Home"] = {
+      Name: s.team, Score: s.score, Rank: 0, Quarters: [first, second, third, s.score - first - second - third, 0],
+      Stats: {
+        offYardsGained: pass + rush, offPassYards: pass, offRushYards: rush, completions: done, passAttempts: att, rushes: 26, offYardsPerPlay: (pass + rush) / (att + 26),
+        offFirstdown: 12 + td, thirdDownConversions: 4 + k, thirdDowns: 11, fourthDownConversions: k, fourthDowns: 1, turnovers: picks, penalties: 3, penaltyYards: 25, possessionSeconds: seconds,
+      },
+    };
+    const wr = Math.round(pass * 0.6), abbrev = s.team.slice(0, 4).toUpperCase();
+    const player = (n: number, Position: number, Stats: Record<string, number>) => ({ Name: names[(seed + n + k * 5) % names.length], TeamAbbrev: abbrev, Position, Stats });
+    return { raw, picks, players: (theirPicks: number) => [
+      player(0, 0, { passAttempts: att, passCompletion: done, passYards: pass, passTD, passINT: picks }),
+      player(1, 1, { rushAttempts: 26, rushYards: rush, rushTD }),
+      player(2, 2, { receiveReceptions: done - 6, receivingYards: wr, receiveTouchdowns: passTD }),
+      player(3, 3, { receiveReceptions: 6, receivingYards: pass - wr }),
+      player(4, 4, { defenseTotalTackles: 9, defenseTacklesForLoss: 2, defenseSacks: 1 }),
+      player(5, 5, { defenseTotalTackles: 5, defenseInterceptions: theirPicks, defensePassDeflections: 1 }),
+      player(6, 6, { kickFieldGoalAttempts: fg, kickFieldGoalsMade: fg, kickXPAttempts: td, kickXPMade: td }),
+    ] };
+  };
+  const away = side(g.away, 0), home = side(g.home, 1);
+  const user = (s: Game["home"]) => rec.snapshot.members.find((m) => m.id === s.memberId)?.name ?? null;
+  return readBox({ Away: away.raw, Home: home.raw, Positions, Players: [...away.players(home.picks), ...home.players(away.picks)] }, { away: user(g.away), home: user(g.home) });
 }
