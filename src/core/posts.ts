@@ -1,5 +1,6 @@
 // What to say in the group chat, and what has already been said. No I/O.
 import { buildView, reminderText } from "./league.ts";
+import type { PowerInfo } from "./power.ts";
 import { recapLines, type TopPlayer } from "./recap.ts";
 import type { Game, LeagueRecord, Member, Side, Week } from "./types.ts";
 
@@ -27,6 +28,18 @@ const esc = (s: string) => s.replace(/[\\*_~`|[\]<>#]/g, "\\$&");
 /** Discord shows this in each reader's own time zone. */
 const time = (ms: number, style: "F" | "R") => `<t:${Math.floor(ms / 1000)}:${style}>`;
 
+/** Long enough for most leagues, short enough for one message. */
+const POWER_SHOWN = 12;
+
+function powerLines({ rows }: PowerInfo): string[] {
+  const more = rows.length - POWER_SHOWN;
+  return [
+    ...rows.slice(0, POWER_SHOWN).map((r, i) =>
+      `${i + 1}. ${esc(r.name)} (${esc(r.team)}), ${r.score}${r.moved ? `, ${r.moved > 0 ? "up" : "down"} ${Math.abs(r.moved)}` : ""}`),
+    ...(more > 0 ? [`The other ${more} are on the League tab.`] : []),
+  ];
+}
+
 /** Last week, once its recap should go out. */
 export function recapDue(rec: LeagueRecord, state: PostState | undefined, now: number): Week | null {
   const { week, lastWeek } = rec.snapshot;
@@ -35,7 +48,7 @@ export function recapDue(rec: LeagueRecord, state: PostState | undefined, now: n
 }
 
 /** The message to send now, if any, and what to remember once it has gone out. */
-export function planPost(rec: LeagueRecord, state: PostState | undefined, now: number, top: TopPlayer[] = []): { text: string | null; state: PostState } {
+export function planPost(rec: LeagueRecord, state: PostState | undefined, now: number, top: TopPlayer[] = [], power: PowerInfo | null = null): { text: string | null; state: PostState } {
   const s = rec.snapshot;
   const members = s.members.filter((m) => !m.tracker);
   const user = (id: string | null) => members.find((m) => m.id === id);
@@ -90,6 +103,8 @@ export function planPost(rec: LeagueRecord, state: PostState | undefined, now: n
   const last = recapDue(rec, state, now);
   if (last) {
     post(`${esc(state.recap!.label)} recap`, recapLines(rec, last.games, top, esc));
+    // Rankings that couldn't be refreshed would still be for an older week.
+    if (power?.through === state.recap!.label) post("Power rankings", powerLines(power));
     delete next.recap;
   }
   const scored = new Set(next.scored);

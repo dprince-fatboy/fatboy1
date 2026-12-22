@@ -161,8 +161,10 @@ export class League extends DurableObject<Env> {
       const state = await this.ctx.storage.get<PostState>("posts");
       const now = Date.now();
       const recap = recapDue(s.rec, state, now);
-      const top = recap ? await fetchTopPlayers(this.api(), recap.games.flatMap((g) => g.box ?? [])) : [];
-      const plan = planPost(s.rec, state, now, top);
+      const [top, league] = recap
+        ? await Promise.all([fetchTopPlayers(this.api(), recap.games.flatMap((g) => g.box ?? [])), this.leagueData(s.rec)])
+        : [[], undefined];
+      const plan = planPost(s.rec, state, now, top, league && buildInfo(s.rec, league).power);
       if (plan.text) {
         const problem = await this.send(url, plan.text);
         if (problem) {
@@ -224,11 +226,15 @@ export class League extends DurableObject<Env> {
     return got ?? kept?.data ?? got;
   }
 
+  private leagueData(rec: LeagueRecord): Promise<LeagueData | undefined> {
+    return this.perUpdate("league-v3", rec.snapshot.syncedAt, () => this.askLeagueData());
+  }
+
   async info(): Promise<Page<LeagueInfo>> {
     const s = await this.saved();
     if (!s) return { error: NOT_CONNECTED };
     if (s.source === "demo") return { page: buildInfo(s.rec, demoLeagueData(s.rec), demoWaits(s.rec)) };
-    const data = await this.perUpdate("league-v3", s.rec.snapshot.syncedAt, () => this.askLeagueData());
+    const data = await this.leagueData(s.rec);
     if (!data) return { error: "Standings and schedules aren't available right now. Try again in a few minutes." };
     return { page: buildInfo(s.rec, data, await this.ctx.storage.get<WaitLog>("waits")) };
   }

@@ -52,3 +52,14 @@ it("sends one recap after the advance, waiting a while for box scores", () => {
   expect(second.text).toBe("**Week 6 recap**\nUsers went 1-0\nBiggest win: A (a U) beat cpu U 71-34\nTop passer: Q\\_B (A), 300 yards");
   expect(planPost(moved(), second.state, T + 2).text).toBeNull();
 });
+
+it("adds power rankings to the recap, but not ones for an older week", () => {
+  const rec = newRecord(snap());
+  const moved = ingest(rec, snap({ syncedAt: T + 1, week: week(7, []), lastWeek: week(6, [g(["a", 71], ["cpu", 34])]) }));
+  const state = planPost(moved, planPost(rec, undefined, T).state, T).state;
+  const row = (name: string, score: number, move: number | null) => ({ id: name, name, team: "T", score, moved: move, why: "" });
+  const text = (through: string, rows = [row("A_1", 88, 2), row("B", 60, -1), row("C", 50, 0), row("D", 9, null)]) => planPost(moved, state, T + 1, [], { through, rows }).text!;
+  expect(text("Week 6").split("\n\n")[1]).toBe("**Power rankings**\n1. A\\_1 (T), 88, up 2\n2. B (T), 60, down 1\n3. C (T), 50\n4. D (T), 9");
+  expect(text("Week 5")).not.toContain("Power");
+  expect(text("Week 6", Array.from({ length: 14 }, () => row("X", 1, 0)))).toMatch(/12\. X.*\nThe other 2 are on the League tab\.$/);
+});
