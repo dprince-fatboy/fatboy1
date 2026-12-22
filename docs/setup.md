@@ -42,6 +42,19 @@ To replace a leaked link, change its code.
 
 The page switches from the made-up league to yours once the key is saved.
 
+## Optional: post to Discord
+
+Posts final scores, new weeks, and a reminder three hours before the advance.
+
+1. In Discord on a computer or in a browser, open the server's **Server
+   Settings**, then **Integrations**, then **Webhooks**. Make a new webhook, pick
+   the channel, and copy its link.
+2. In Cloudflare's **Variables and Secrets**, add `DISCORD_WEBHOOK_URL`, type
+   **Secret**. Never put it in a chat or file: anyone who has it can post.
+
+A "connected" post arrives within about 5 minutes. The commissioner page says
+whether posts are going through. To stop them, delete the webhook or the secret.
+
 ## Part 3: check it before paying
 
 - Someone plays midweek without the league advancing. Does the page show it

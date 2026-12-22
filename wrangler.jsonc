@@ -5,6 +5,8 @@
   // Keep settings typed into the Cloudflare dashboard when deploying.
   "keep_vars": true,
   "compatibility_date": "2026-12-01",
+  // Checks the game and posts to Discord without anyone opening the page.
+  "triggers": { "crons": ["*/5 * * * *"] },
   "rules": [{ "type": "Text", "globs": ["**/*.html"] }],
   "durable_objects": { "bindings": [{ "name": "LEAGUE", "class_name": "League" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["League"] }]

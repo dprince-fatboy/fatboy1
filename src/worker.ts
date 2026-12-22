@@ -6,6 +6,7 @@ import type { BoxScore } from "./core/box.ts";
 import { buildHistory, type HistoryInfo } from "./core/history.ts";
 import { buildInfo, type LeagueData, type LeagueInfo } from "./core/info.ts";
 import { buildPlayers, type PlayersInfo } from "./core/players.ts";
+import { planPost, type PostState } from "./core/posts.ts";
 import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
 import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
@@ -23,6 +24,8 @@ interface Env {
   TRACKER_NAME?: string;
   /** How often the chosen plan syncs. Default: once a day, the free plan. */
   SYNC_MINUTES?: string;
+  /** Where to post in Discord. Anyone who has it can post there, so it stays a secret. */
+  DISCORD_WEBHOOK_URL?: string;
   /** Only for testing against a stand-in. */
   DYNASTY_API_URL?: string;
 }
@@ -54,6 +57,7 @@ const ASK_EVERY_MS = 2 * 60_000;
 export class League extends DurableObject<Env> {
   private client?: DynastyClient;
   private asking?: Promise<string | null>;
+  private posting = false;
   /** Why each tab last failed, for the commissioner. */
   private reasons = new Map<string, string>();
   /** Fetches under way, so people opening a tab together share one. */
@@ -101,16 +105,82 @@ export class League extends DurableObject<Env> {
     return problem;
   }
 
+  /** The league, asking for news first if it has been a while. */
+  private async fresh(): Promise<Saved | undefined> {
+    const s = await this.saved();
+    if (this.source !== "api" || (s && Date.now() - s.askedAt <= (this.env.DYNASTY_API_URL ? 500 : ASK_EVERY_MS))) return s;
+    // Everyone who opens the page at once shares one request.
+    this.asking ??= this.ask().finally(() => (this.asking = undefined));
+    await this.asking;
+    return this.saved();
+  }
+
   async view(role: Role): Promise<Result> {
-    let s = await this.saved();
-    if (this.source === "api" && (!s || Date.now() - s.askedAt > (this.env.DYNASTY_API_URL ? 500 : ASK_EVERY_MS))) {
-      // Everyone who opens the page at once shares one request.
-      this.asking ??= this.ask().finally(() => (this.asking = undefined));
-      await this.asking;
-      s = await this.saved();
-    }
+    const s = await this.fresh();
     if (!s) return { error: NOT_CONNECTED };
-    return { view: buildView(s.rec, role, Date.now()) };
+    return { view: await this.viewFor(s.rec, role) };
+  }
+
+  private async viewFor(rec: LeagueRecord, role: Role): Promise<View> {
+    const view = buildView(rec, role, Date.now());
+    return role === "commissioner" ? { ...view, chat: await this.chatStatus() } : view;
+  }
+
+  private async chatStatus(): Promise<string> {
+    if (this.source === "demo") return "Discord posts start once a real league is connected.";
+    if (!this.env.DISCORD_WEBHOOK_URL) return "Discord posts are off.";
+    if (!this.webhook()) return "Discord posts are off: DISCORD_WEBHOOK_URL isn't a Discord webhook link.";
+    const problem = await this.ctx.storage.get<string>("chat-problem");
+    if (problem) return `Discord posts aren't going through. Reason: ${problem}`;
+    return (await this.ctx.storage.get("posts")) ? "Discord posts are on." : "Discord posts are on. The first one should arrive within 5 minutes.";
+  }
+
+  private webhook(): string | null {
+    const url = this.env.DISCORD_WEBHOOK_URL?.trim() ?? "";
+    const real = /^https:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+(?:\?thread_id=\d+)?$/;
+    return real.test(url) || (this.env.DYNASTY_API_URL && url) ? url : null;
+  }
+
+  /** Runs every few minutes: checks the game and posts anything new. */
+  async tick(): Promise<void> {
+    const url = this.webhook();
+    if (!url || this.source !== "api" || this.posting) return;
+    this.posting = true;
+    try {
+      const s = await this.fresh();
+      if (!s) return;
+      const state = await this.ctx.storage.get<PostState>("posts");
+      const plan = planPost(s.rec, state, Date.now());
+      if (plan.text) {
+        const problem = await this.send(url, plan.text);
+        if (problem) {
+          // Nothing is remembered, so the next run tries the same post again.
+          console.error("Discord:", problem);
+          await this.ctx.storage.put("chat-problem", problem);
+          return;
+        }
+        await this.ctx.storage.delete("chat-problem");
+      }
+      if (JSON.stringify(plan.state) !== JSON.stringify(state)) await this.ctx.storage.put("posts", plan.state);
+    } finally {
+      this.posting = false;
+    }
+  }
+
+  private async send(url: string, content: string): Promise<string | null> {
+    try {
+      const res = await fetch(url, {
+        method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(10_000),
+        // Nobody's name can ping the server.
+        body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+      });
+      await res.body?.cancel();
+      if (res.ok) return null;
+      return res.status === 401 || res.status === 404 ? "Discord doesn't recognise the webhook link. It may have been deleted." : `Discord answered ${res.status}.`;
+    } catch {
+      // The error text could include the link, which is a secret.
+      return "Couldn't reach Discord.";
+    }
   }
 
   /**
@@ -251,7 +321,7 @@ export class League extends DurableObject<Env> {
       throw e;
     }
     await this.ctx.storage.put("league", { ...s, rec } satisfies Saved);
-    return { view: buildView(rec, role, now) };
+    return { view: await this.viewFor(rec, role) };
   }
 }
 
@@ -273,6 +343,10 @@ function roleFor(kind: string, code: string, env: Env): Role | null {
 }
 
 export default {
+  async scheduled(_event, env): Promise<void> {
+    await env.LEAGUE.get(env.LEAGUE.idFromName("league")).tick();
+  },
+
   async fetch(req, env): Promise<Response> {
     const [, kind, code = "", path = "", extra] = new URL(req.url).pathname.split("/");
     const role = roleFor(kind, code, env);

@@ -192,6 +192,8 @@ export function mountApp(backend: Backend) {
     played.textContent = who?.markedBy ? "Undo: I haven't played" : who && who.status !== "not_played" ? (v.noGames ? "No games right now" : who.status === "bye" ? "You have a bye" : "You're all set") : "I played my game";
     played.disabled = !!who && who.status !== "not_played" && !who.markedBy;
 
+    $("chat").textContent = v.chat ?? "";
+    $("chat").hidden = !v.chat;
     const notes = v.rows.filter((r) => r.sourceNote);
     $("source").hidden = !notes.length;
     $("source-list").replaceChildren(...notes.map((r) => el("p", `${r.name}: ${r.sourceNote}`)));

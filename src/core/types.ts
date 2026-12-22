@@ -11,6 +11,8 @@ export interface Snapshot {
   week: Week;
   /** Used to show matchups after "We advanced", before the game catches up. */
   nextWeek: Week | null;
+  /** The week before, for scores that came in with the advance. */
+  lastWeek?: Week | null;
 }
 
 export interface Member {
@@ -108,5 +110,7 @@ export interface View {
   syncedAt: number;
   freshness: "ok" | "stale" | "failed";
   role: Role;
+  /** How the group chat posts are doing, for the commissioner. */
+  chat?: string;
   rows: Row[];
 }

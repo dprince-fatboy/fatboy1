@@ -121,6 +121,7 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
     return `Member list for "${period.season_text}": result "${m.game_result}", opponent "${m.opponent}", autopilot "${m.auto_pilot}". Schedule: ${schedule}`;
   };
   const following = n === undefined || index === null ? [] : gamesIn(index + 1);
+  const before = index === null ? [] : gamesIn(index - 1);
   const tracker = opts.trackerName.trim().toLowerCase();
   const syncFailed = league.status !== "active" || /fail|error/i.test(league.last_sync_status);
 
@@ -139,6 +140,7 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
     })),
     week,
     nextWeek: following.length ? { id: `${period.id}+1`, label: `Week ${Number(n) + 1}`, games: following } : null,
+    lastWeek: before.length ? { id: `${period.id}-1`, label: n === undefined ? "" : `Week ${Number(n) - 1}`, games: before } : null,
   };
 }
 
