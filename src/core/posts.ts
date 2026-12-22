@@ -1,5 +1,6 @@
 // What to say in the group chat, and what has already been said. No I/O.
 import { buildView, reminderText } from "./league.ts";
+import { recapLines, type TopPlayer } from "./recap.ts";
 import type { Game, LeagueRecord, Member, Side, Week } from "./types.ts";
 
 export interface PostState {
@@ -12,8 +13,12 @@ export interface PostState {
   announced: string;
   /** The deadline last reminded about. */
   reminded: number | null;
+  /** Last week's recap, until it has gone out. */
+  recap?: { label: string; since: number };
 }
 
+/** How long to wait for every score and box score before sending the recap anyway. */
+export const RECAP_WAIT_MS = 90 * 60_000;
 /** How long before the advance the reminder goes out. */
 export const REMIND_MS = 3 * 60 * 60_000;
 
@@ -22,8 +27,15 @@ const esc = (s: string) => s.replace(/[\\*_~`|[\]<>#]/g, "\\$&");
 /** Discord shows this in each reader's own time zone. */
 const time = (ms: number, style: "F" | "R") => `<t:${Math.floor(ms / 1000)}:${style}>`;
 
+/** Last week, once its recap should go out. */
+export function recapDue(rec: LeagueRecord, state: PostState | undefined, now: number): Week | null {
+  const { week, lastWeek } = rec.snapshot;
+  if (!state?.recap || !lastWeek || state.weekId !== week.id) return null;
+  return lastWeek.games.every((g) => g.played && g.box) || now - state.recap.since >= RECAP_WAIT_MS ? lastWeek : null;
+}
+
 /** The message to send now, if any, and what to remember once it has gone out. */
-export function planPost(rec: LeagueRecord, state: PostState | undefined, now: number): { text: string | null; state: PostState } {
+export function planPost(rec: LeagueRecord, state: PostState | undefined, now: number, top: TopPlayer[] = []): { text: string | null; state: PostState } {
   const s = rec.snapshot;
   const members = s.members.filter((m) => !m.tracker);
   const user = (id: string | null) => members.find((m) => m.id === id);
@@ -71,6 +83,14 @@ export function planPost(rec: LeagueRecord, state: PostState | undefined, now: n
       post(`${s.lastWeek.label || state.weekLabel} finals`, finals(s.lastWeek, new Set(same ? state.scored : []), false));
     }
     Object.assign(next, { weekId: s.week.id, weekLabel: s.week.label, scored: [] });
+    // Box scores can arrive after the advance, so the recap follows separately.
+    delete next.recap;
+    if (s.lastWeek) next.recap = { label: s.lastWeek.label || state.weekLabel, since: now };
+  }
+  const last = recapDue(rec, state, now);
+  if (last) {
+    post(`${esc(state.recap!.label)} recap`, recapLines(rec, last.games, top, esc));
+    delete next.recap;
   }
   const scored = new Set(next.scored);
   post(`${s.week.label} ${moved || !rec.advance ? "final" : "late final"}`, finals(s.week, scored, true));

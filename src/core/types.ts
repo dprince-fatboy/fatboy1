@@ -52,6 +52,8 @@ export interface Side {
   /** null for a computer-controlled team. */
   memberId: string | null;
   score: number;
+  /** Top 25 rank going into the game. */
+  rank?: number;
 }
 
 /** "I played my game", for the current week only. */

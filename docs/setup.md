@@ -44,7 +44,7 @@ The page switches from the made-up league to yours once the key is saved.
 
 ## Optional: post to Discord
 
-Posts final scores, new weeks, and a reminder three hours before the advance.
+Posts final scores, new weeks, a recap of the week before, and a reminder three hours before the advance.
 
 1. In Discord on a computer or in a browser, open the server's **Server
    Settings**, then **Integrations**, then **Webhooks**. Make a new webhook, pick

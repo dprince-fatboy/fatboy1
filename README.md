@@ -36,6 +36,7 @@ Run `npm run dev`, then open `/l/<LEAGUE_CODE>` for the league page or
 - `src/core/info.ts`: the League tab (standings, next week, head-to-head)
 - `src/core/history.ts`: champions and awards, on the League tab
 - `src/core/posts.ts`: what to post in Discord, and when
+- `src/core/recap.ts`: the weekly recap post
 - `src/core/recruiting.ts`: the Recruiting tab
 - `src/core/players.ts`: the Stats tab
 - `src/core/box.ts`: reads a box score

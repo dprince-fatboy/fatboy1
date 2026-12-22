@@ -8,6 +8,7 @@ import { readBox, type BoxScore } from "./core/box.ts";
 import type { HistoryData, HistoryItem } from "./core/history.ts";
 import type { LeagueData, SeasonGame } from "./core/info.ts";
 import { BOARDS, type Board, type PlayersData, type Winner } from "./core/players.ts";
+import { topPlayers, type TopPlayer } from "./core/recap.ts";
 import { schoolKey, type Commit, type NewsItem, type RecruitingData } from "./core/recruiting.ts";
 import type { Game, Snapshot, Week } from "./core/types.ts";
 
@@ -93,7 +94,10 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
   if (period.id < league.current_period.id) throw new Error("The member list is still from an older week.");
 
   const ids = new Set(d.members.map((m) => m.user_id));
-  const side = (s: ApiGame["home"]) => ({ team: s.team, memberId: ids.has(s.user_id) ? String(s.user_id) : null, score: s.score });
+  const side = (s: ApiGame["home"]) => ({
+    team: s.team, memberId: ids.has(s.user_id) ? String(s.user_id) : null, score: s.score,
+    ...(s.rank_at_game && s.rank_at_game <= 25 && { rank: s.rank_at_game }),
+  });
   const season = d.games.filter((g) => g.season === period.season);
   const gamesIn = (index: number): Game[] =>
     season.filter((g) => g.week === index).map((g) => ({ home: side(g.home), away: side(g.away), played: g.played, ...boxId(g) }));
@@ -380,5 +384,19 @@ function toWinners({ season, data }: NonNullable<ApiPlayers["awards"]>, teamKeys
   return (data ?? []).filter((a) => a.name).map((a) => ({
     week: a.week, label: label(a.week), award: a.award, conference: a.conference, name: a.name, position: a.position,
     team: a.team_name, memberId: teamKeys.get(a.team_key) ?? null, game: a.game, line: a.stat_line,
+  }));
+}
+
+/** The week's best players on users' teams. Games whose box score can't be read are skipped. */
+export async function fetchTopPlayers(client: DynastyClient, ids: string[]): Promise<TopPlayer[]> {
+  const found = await Promise.allSettled(ids.map((id) => {
+    const [season, key] = id.split("-").map(Number);
+    return client.getGame(key, { season }, { timeoutMs: 20_000 });
+  }));
+  return topPlayers(found.flatMap((r) => {
+    if (r.status === "rejected") return [];
+    const { home, away, box_score } = r.value.data;
+    const users = new Map([home, away].filter((s) => s.user_id >= 0).map((s) => [s.team_key, String(s.user_id)]));
+    return [{ raw: box_score, users }];
   }));
 }

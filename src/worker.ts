@@ -1,16 +1,19 @@
 import { DurableObject } from "cloudflare:workers";
 import { DynastyClient } from "cfb27-dynasty";
 import page from "../dist/app.html";
+import icon180 from "../web/icons/icon-180.png";
+import icon192 from "../web/icons/icon-192.png";
+import icon512 from "../web/icons/icon-512.png";
 import { demoBox, demoHistory, demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
 import type { BoxScore } from "./core/box.ts";
 import { buildHistory, type HistoryInfo } from "./core/history.ts";
 import { buildInfo, type LeagueData, type LeagueInfo } from "./core/info.ts";
 import { buildPlayers, type PlayersInfo } from "./core/players.ts";
-import { planPost, type PostState } from "./core/posts.ts";
+import { planPost, recapDue, type PostState } from "./core/posts.ts";
 import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
 import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
-import { fetchBox, fetchHistory, fetchLeague, fetchPlayers, fetchRecruiting, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
+import { fetchBox, fetchHistory, fetchLeague, fetchPlayers, fetchRecruiting, fetchTopPlayers, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
 
 interface Env {
   LEAGUE: DurableObjectNamespace<League>;
@@ -150,7 +153,10 @@ export class League extends DurableObject<Env> {
       const s = await this.fresh();
       if (!s) return;
       const state = await this.ctx.storage.get<PostState>("posts");
-      const plan = planPost(s.rec, state, Date.now());
+      const now = Date.now();
+      const recap = recapDue(s.rec, state, now);
+      const top = recap ? await fetchTopPlayers(this.api(), recap.games.flatMap((g) => g.box ?? [])) : [];
+      const plan = planPost(s.rec, state, now, top);
       if (plan.text) {
         const problem = await this.send(url, plan.text);
         if (problem) {
@@ -333,6 +339,18 @@ const HEADERS = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
 };
+const ICONS: Record<string, ArrayBuffer> = { "icon-180.png": icon180, "icon-192.png": icon192, "icon-512.png": icon512 };
+const LEATHER = "#6b3219";
+
+/** Lets phones add the page to the home screen with its own icon. Each link opens itself. */
+const headLinks = (base: string) =>
+  `<link rel="manifest" href="${base}/manifest.json"><link rel="icon" href="${base}/icon-192.png"><link rel="apple-touch-icon" href="${base}/icon-180.png">` +
+  `<meta name="apple-mobile-web-app-title" content="Dynasty"><meta name="theme-color" content="${LEATHER}">`;
+const manifest = (base: string, role: Role) => ({
+  name: role === "commissioner" ? "Dynasty Commissioner" : "Dynasty", short_name: role === "commissioner" ? "Commish" : "Dynasty",
+  id: base, start_url: base, scope: base, display: "standalone", background_color: LEATHER, theme_color: LEATHER,
+  icons: [192, 512].flatMap((n) => ["any", "maskable"].map((purpose) => ({ src: `${base}/icon-${n}.png`, sizes: `${n}x${n}`, type: "image/png", purpose }))),
+});
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: HEADERS });
 
 function roleFor(kind: string, code: string, env: Env): Role | null {
@@ -354,15 +372,20 @@ export default {
     if (!role || extra !== undefined)
       return new Response("Page not found. Ask your commissioner for the league link.", { status: 404, headers: HEADERS });
 
+    const base = `/${kind}/${code}`;
     if (path === "" && req.method === "GET")
-      return new Response(env.DYNASTY_API_KEY ? page : page.replace("<html ", "<html data-demo "), {
+      return new Response((env.DYNASTY_API_KEY ? page : page.replace("<html ", "<html data-demo ")).replace("</title>", () => `</title>${headLinks(base)}`), {
         headers: {
           ...HEADERS,
           "content-type": "text/html; charset=utf-8",
           "content-security-policy":
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; img-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
         },
       });
+
+    if (path in ICONS && req.method === "GET")
+      return new Response(ICONS[path], { headers: { ...HEADERS, "content-type": "image/png", "cache-control": "private, max-age=86400" } });
+    if (path === "manifest.json" && req.method === "GET") return json(manifest(base, role));
 
     const league = env.LEAGUE.get(env.LEAGUE.idFromName("league"));
     if (path === "view" && req.method === "GET") {
