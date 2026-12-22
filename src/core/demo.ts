@@ -1,6 +1,8 @@
 // A made-up league, so the page can be tried before connecting a real one.
 import type { Game, LeagueRecord, Member, Snapshot, Week } from "./types.ts";
 
+import type { LeagueData, SeasonGame } from "./info.ts";
+
 const MIN = 60_000;
 
 const people: [name: string, team: string][] = [
@@ -76,6 +78,29 @@ export function nextDemoSnapshot(rec: LeagueRecord, now: number): Snapshot {
     members: s.members.map((m) => {
       const game = s.week.games.find((g) => inGame(m, g));
       return !game || game.played ? { ...m, ready: true } : m;
+    }),
+  };
+}
+
+/** Standings and past seasons that agree with whatever week the made-up league is on. */
+export function demoLeagueData(rec: LeagueRecord): LeagueData {
+  const now = Number(rec.snapshot.week.id);
+  const weekOf = (n: number, season: number): SeasonGame[] =>
+    (season === 2027 && n === now ? rec.snapshot.week.games
+      : schedule(n).games.map((g, i) => (season < 2027 || n < now ? play(g, n * (season - 2020) + i) : g)))
+      .map((g) => ({ ...g, week: n, label: `Week ${n}`, ...(season === 2027 && n === now && { current: true }) }));
+  const seasonOf = (season: number) => ({ season, games: Array.from({ length: Math.max(12, now) }, (_, i) => weekOf(i + 1, season)).flat() });
+  const seasons = [2027, 2026, 2025].map(seasonOf);
+  const conferences = ["SEC", "Big Ten", "ACC", "Big Ten", "Big 12", "SEC", "Big Ten", "SEC"];
+  return {
+    season: 2027,
+    seasons,
+    standings: people.map((_, i) => {
+      const mine = seasons[0].games.filter((g) => g.played && (g.home.memberId === id(i) || g.away.memberId === id(i)));
+      const wins = mine.filter((g) => (g.home.memberId === id(i)) === g.home.score > g.away.score).length;
+      const losses = mine.length - wins;
+      const confWins = Math.floor(wins / 2), confLosses = Math.floor(losses / 2);
+      return { memberId: id(i), conference: conferences[i], wins, losses, record: `${wins}-${losses}`, confRecord: `${confWins}-${confLosses}`, rank: losses > 2 ? 0 : 2 + losses * 6 + i };
     }),
   };
 }

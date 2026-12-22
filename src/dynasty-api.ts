@@ -1,7 +1,8 @@
 // Reads the real league from Dynasty API and turns it into a Snapshot.
 // Several fields are documented only as "string", so anything unrecognised is
 // an error or a logged warning rather than a guess shown as fact.
-import { DynastyClient, type Game as ApiGame, type League as ApiLeague, type Member as ApiMember, type Period } from "cfb27-dynasty";
+import { DynastyClient, type Game as ApiGame, type League as ApiLeague, type Member as ApiMember, type Period, type Standing as ApiStanding } from "cfb27-dynasty";
+import type { LeagueData, SeasonGame } from "./core/info.ts";
 import type { Game, Snapshot, Week } from "./core/types.ts";
 
 export interface ApiData {
@@ -60,6 +61,12 @@ function findWeek(members: ApiMember[], season: ApiGame[], name: string): number
   return best.find((w) => season.some((g) => g.week === w && weekName(g.displayed_week) === name)) ?? null;
 }
 
+/** Dynasty API's shared accounts are named like "pc-sync-01". */
+const isTracker = (m: ApiMember, configured: string) => {
+  const name = m.user_name.trim().toLowerCase();
+  return name === configured || /^pc-sync-\d+$/.test(name);
+};
+
 function isAutopilot(value: string): boolean {
   if (/^(|off|none|no|false|0|disabled|inactive|manual)$/i.test(value.trim())) return false;
   if (/^(on|yes|true|1|enabled|active)$|unlimited|week|advance|game/i.test(value)) return true;
@@ -115,10 +122,41 @@ export function toSnapshot(d: ApiData, opts: { trackerName: string; syncEveryMs:
     syncFailed,
     members: d.members.map((m) => ({
       id: String(m.user_id), name: m.user_name, team: m.team_name, ready: m.ready_to_advance,
-      autopilot: isAutopilot(m.auto_pilot), tracker: !!tracker && m.user_name.trim().toLowerCase() === tracker,
+      autopilot: isAutopilot(m.auto_pilot), tracker: isTracker(m, tracker),
       result: resultOf(m), sourceNote: noteFor(m),
     })),
     week,
     nextWeek: following.length ? { id: `${period.id}+1`, label: `Week ${Number(n) + 1}`, games: following } : null,
+  };
+}
+
+/** Trimmed for storage. Keeps every user's id, including people who have since left. */
+export function toSeason(games: ApiGame[], season: number, label: (g: ApiGame) => string = (g) => g.displayed_week): SeasonGame[] {
+  const side = (s: ApiGame["home"]) => ({ team: s.team, memberId: s.user_id < 0 ? null : String(s.user_id), score: s.score });
+  return games.filter((g) => g.season === season)
+    .map((g) => ({ week: g.week, label: label(g), home: side(g.home), away: side(g.away), played: g.played }));
+}
+
+export function toLeagueData(d: ApiData, standings: ApiStanding[], past: LeagueData["seasons"], missing: number[] = []): LeagueData {
+  const season = d.period.season;
+  const name = weekName(d.period.season_text);
+  const n = name.match(/^wk (\d+)$/)?.[1];
+  const index = findWeek(d.members, d.games.filter((g) => g.season === season), name);
+  // Schedule labels can be off by a week, so count from the week we're sure of.
+  const label = (g: ApiGame) => {
+    if (g.bowl_name) return g.bowl_name;
+    if (!/^(wk|week)?\.? ?\d+$/i.test(g.displayed_week.trim())) return g.displayed_week;
+    return n !== undefined && index !== null ? `Week ${Number(n) + g.week - index}` : "";
+  };
+  const current = toSeason(d.games, season, label).map((g) => (g.week === index ? { ...g, current: true } : g));
+  const teams = new Map(d.members.map((m) => [m.team_key, String(m.user_id)]));
+  return {
+    season,
+    standings: standings.filter((s) => teams.has(s.team_key)).map((s) => ({
+      memberId: teams.get(s.team_key)!, conference: s.conference, record: s.record, confRecord: s.conference_record,
+      wins: s.wins, losses: s.losses, rank: s.rank,
+    })),
+    seasons: [{ season, games: current }, ...past],
+    missing,
   };
 }

@@ -20,6 +20,12 @@
 </header>
 <main>
   <div class="wrap">
+    <div id="tabs" role="group" aria-label="Pages">
+      <button type="button" id="tab-week" aria-pressed="true">This week</button>
+      <button type="button" id="tab-league" aria-pressed="false">League</button>
+    </div>
+    <div id="league-page" hidden></div>
+    <div id="week-page">
     <p id="notice" class="notice" role="status" hidden></p>
     <div id="byhand" class="notice" hidden><span></span></div>
     <div id="groups"></div>
@@ -41,6 +47,7 @@
       <p>This league is made up. These buttons stand in for what the game would do.</p>
       <div class="line" id="demo-buttons"></div>
     </section>
+    </div>
   </div>
 </main>
 <div id="bar"><div class="wrap line">

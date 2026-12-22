@@ -1,7 +1,7 @@
 import type { Game, League, Member } from "cfb27-dynasty";
 import { expect, it } from "vitest";
 import { buildView, newRecord } from "../src/core/league.ts";
-import { toSnapshot } from "../src/dynasty-api.ts";
+import { toLeagueData, toSnapshot } from "../src/dynasty-api.ts";
 
 const ISO = "2026-12-22T12:00:00Z";
 const period = (id: number, text: string) => ({ id, season: 2027, season_text: text, first_seen_at: ISO, last_seen_at: ISO });
@@ -100,4 +100,15 @@ it("passes on what the game said, to the commissioner only", () => {
   const rec = newRecord(map({ members: [member(1, { ready_to_advance: true, game_result: "W 35-21", opponent: "Iowa" })], games: [game("6", 1, -1)] }));
   expect(buildView(rec, "commissioner", 0).rows[0]).toMatchObject({ status: "ready", result: "W 35-21", sourceNote: expect.stringMatching(/result "W 35-21".*played no/) });
   expect(buildView(rec, "player", 0).rows[0].sourceNote).toBeNull();
+});
+
+it("labels the season from the week it's sure of, not the schedule's own numbers", () => {
+  const l = league("2027 Wk 9");
+  const g = (week: number, shown: string, away: string): Game => ({ ...game(shown, 1, -1), week, away: { team: away, team_key: 0, score: 0, user_id: -1 } });
+  const d = { league: l, period: l.current_period!, members: [member(1, { opponent: "Miami" })], games: [g(8, "8", "Miami"), g(9, "9", "Duke"), g(15, "Bowls", "Iowa")] };
+  expect(toLeagueData(d, [], []).seasons[0].games.map((x) => [x.label, !!x.current])).toEqual([["Week 9", true], ["Week 10", false], ["Bowls", false]]);
+});
+
+it("hides Dynasty API's shared accounts without any setup", () => {
+  expect(map({ members: [member(1, { user_name: "pc-sync-01" }), member(2)] }).members.map((m) => m.tracker)).toEqual([true, false]);
 });

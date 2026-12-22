@@ -1,4 +1,5 @@
 import { reminderText } from "../src/core/league.ts";
+import type { LeagueInfo } from "../src/core/info.ts";
 import type { Action, Row, Status, View } from "../src/core/types.ts";
 
 /** Actions for the made-up league only. */
@@ -6,6 +7,8 @@ export type DemoAction = { type: "simulate"; what: "update" | "outage" };
 
 export interface Backend {
   load(): Promise<View>;
+  /** Everything on the League tab. */
+  info(): Promise<LeagueInfo>;
   act(action: Action | DemoAction): Promise<View>;
   /** Extra buttons to show for a made-up league. */
   demoButtons?: { label: string; run: () => Promise<View> }[];
@@ -208,6 +211,87 @@ export function mountApp(backend: Backend) {
     return new Date(ms - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
   };
 
+  // -- League tab ------------------------------------------------------------
+  let tab: "week" | "league" = "week";
+  function showTab(next: typeof tab) {
+    tab = next;
+    $("tab-week").setAttribute("aria-pressed", String(tab === "week"));
+    $("tab-league").setAttribute("aria-pressed", String(tab === "league"));
+    $("week-page").hidden = $("bar").hidden = tab !== "week";
+    $("league-page").hidden = tab !== "league";
+    if (tab === "league") void loadInfo();
+  }
+  $("tab-week").onclick = () => showTab("week");
+  $("tab-league").onclick = () => showTab("league");
+
+  let infoDrawn = "";
+  async function loadInfo() {
+    const page = $("league-page");
+    if (!infoDrawn) page.replaceChildren(el("p", "Loading the league"));
+    try {
+      const info = await backend.info();
+      const key = JSON.stringify(info);
+      if (key === infoDrawn) return;
+      infoDrawn = key;
+      page.replaceChildren(...drawInfo(info));
+    } catch (e) {
+      // Keep whatever is already on screen; the next refresh tries again.
+      if (!infoDrawn) page.replaceChildren(el("p", e instanceof Error ? e.message : "Can't load the league. Try again soon."));
+    }
+  }
+
+  function drawInfo(info: LeagueInfo): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    if (info.next) {
+      const ul = el("ul");
+      for (const g of info.next.games) ul.append(el("li", `${g.away} at ${g.home}`, { className: g.users ? "plain users" : "plain" }));
+      if (info.next.byes.length) ul.append(el("li", `Bye: ${info.next.byes.join(", ")}`, { className: "plain" }));
+      out.push(el("h2", `Next up, ${info.next.label}`), ul);
+    }
+
+    out.push(el("h2", "Standings"));
+    if (info.standings.length) {
+      out.push(el("p", "Tap a name to see their season."));
+      const table = el("table"), head = el("tr");
+      head.append(el("th", "User"), el("th", "Record", { className: "num" }), el("th", "Conf.", { className: "num" }), el("th", "Top 25", { className: "num" }));
+      table.append(head);
+      for (const s of info.standings) {
+        const tr = el("tr"), who = el("td");
+        who.append(el("button", s.name, { type: "button", className: "name", onclick: () => showSeason(info, s.id, s.name) }), el("small", `${s.team}, ${s.conference}`));
+        tr.append(who, el("td", s.record, { className: "num" }), el("td", s.confRecord, { className: "num" }), el("td", s.rank ? `#${s.rank}` : "", { className: "num" }));
+        table.append(tr);
+      }
+      out.push(table);
+    } else out.push(el("p", "Standings will show once the season has started."));
+
+    out.push(el("h2", "Head to head"));
+    if (info.missing.length) out.push(el("p", `${info.missing.join(", ")} couldn't be loaded, so some games may be missing.`));
+    if (info.rivalries.length) {
+      out.push(el("p", `Games between users since ${info.since}. Tap one to see the scores.`));
+      for (const r of info.rivalries) {
+        const d = el("details"), s = el("summary");
+        s.append(el("span", r.aWins === r.bWins ? `${r.a} and ${r.b} are even` : `${r.a} leads ${r.b}`), el("span", `${r.aWins}-${r.bWins}`, { className: "series" }));
+        d.append(s, ...r.games.map((g) => el("p", g)));
+        out.push(d);
+      }
+    } else out.push(el("p", "No games between users yet."));
+    return out;
+  }
+
+  function showSeason(info: LeagueInfo, id: string, name: string) {
+    const games = info.schedules[id] ?? [];
+    const table = el("table");
+    for (const g of games) {
+      const tr = el("tr"), what = el("td", g.opponent);
+      if (g.label) what.append(el("small", g.label));
+      tr.append(what, el("td", g.result ?? "", { className: "num" }));
+      table.append(tr);
+    }
+    openDialog(`${name}, ${info.season}`, [games.length ? table : el("p", "No games on the schedule yet.")], "Close");
+    $("dialog-close").focus();
+    dialog.scrollTop = 0;
+  }
+
   // -- Controls --------------------------------------------------------------
   $("me").onclick = () => view && askWho();
   $("played").onclick = () => {
@@ -262,6 +346,7 @@ export function mountApp(backend: Backend) {
       const next = await backend.load();
       // An action that started meanwhile has the newer answer.
       if (!busy) { view = next; draw(); }
+      if (tab === "league") void loadInfo();
     } catch (e) {
       if (view) drawTimes(view);
       notice(view ? "Can't reach the league page right now. Showing the last list." : e instanceof Error ? e.message : "Can't load the league. Try again soon.", true);

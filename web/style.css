@@ -52,6 +52,26 @@ details { margin-top: 16px; }
 summary { cursor: pointer; font-weight: 600; min-height: 44px; padding-block: 10px; }
 #source-list { font-size: 15px; overflow-wrap: anywhere; }
 
+#tabs { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 20px; border: 2px solid var(--leather); border-radius: 6px; overflow: hidden; }
+#tabs button { border: 0; border-radius: 0; background: transparent; color: var(--ink); }
+#tabs button[aria-pressed="true"] { background: var(--leather); color: var(--leather-ink); }
+#tabs button:focus-visible { outline-offset: -4px; }
+#league-page h2 { font: 800 28px/1 var(--display); margin: 32px 0 8px; }
+#league-page h2:first-child { margin-top: 0; }
+#league-page > p { color: var(--soft); font-size: 15px; margin-bottom: 8px; }
+.users { background: var(--flag); color: #23130b; font-weight: 700; border-radius: 4px; }
+li.plain { display: block; min-height: 0; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: start; font-size: 14px; font-weight: 600; color: var(--soft); padding: 6px 8px 6px 0; }
+td { border-bottom: 1px solid var(--line); padding: 6px 8px 6px 0; font-variant-numeric: tabular-nums; }
+th.num, td.num { text-align: end; padding-right: 0; padding-left: 10px; white-space: nowrap; }
+td small { display: block; color: var(--soft); font-size: 14px; }
+button.name { background: transparent; border: 0; color: var(--ink); padding: 4px 0; text-align: start; font-size: 18px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.series { font: 700 26px/1 var(--display); white-space: nowrap; }
+#league-page details { margin: 0; border-bottom: 1px solid var(--line); }
+#league-page summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+#league-page details p { font-size: 15px; padding-bottom: 8px; }
+
 .line { display: flex; flex-wrap: wrap; gap: 10px; }
 button, input { font: 600 16px/1.2 var(--body); min-height: 44px; border-radius: 6px; padding: 8px 14px; }
 button { cursor: pointer; border: 2px solid var(--leather); background: var(--leather); color: var(--leather-ink); }

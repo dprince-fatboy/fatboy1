@@ -1,23 +1,25 @@
 // The real page: talks to the server that sent it.
+import type { LeagueInfo } from "../src/core/info.ts";
 import type { View } from "../src/core/types.ts";
 import { mountApp, type Backend } from "./app.ts";
 
 const base = location.pathname.replace(/\/$/, "");
 
-async function call(path: string, init?: RequestInit): Promise<View> {
+async function call<T = View>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${base}/${path}`, init);
   } catch {
     throw new Error("Can't reach the league page. Check your connection and try again.");
   }
-  const body = (await res.json().catch(() => null)) as (View & { error?: string }) | null;
+  const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
   if (!res.ok || !body) throw new Error(body?.error ?? "Something went wrong on the league page. Try again soon.");
   return body;
 }
 
 const backend: Backend = {
   load: () => call("view"),
+  info: () => call<LeagueInfo>("info"),
   act: (action) => call("act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(action) }),
 };
 if (document.documentElement.dataset.demo !== undefined)
