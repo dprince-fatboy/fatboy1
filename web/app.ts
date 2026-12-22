@@ -108,7 +108,7 @@ export function mountApp(backend: Backend) {
   // -- Drawing ---------------------------------------------------------------
   function drawRow(r: Row) {
     const li = el("li");
-    const matchup = view!.noGames ? r.team : r.opponent ? `${r.team} ${r.opponent}` : `${r.team}, ${r.status === "not_played" ? "opponent not known yet" : "bye week"}`;
+    const matchup = view!.noGames ? r.team : r.opponent ? `${r.team} ${r.opponent}` : r.status === "bye" ? `${r.team}, bye week` : r.team;
     const detail = r.markedBy ? `. Marked played by ${r.markedBy}` : r.status === "ready" && r.opponent && !r.result ? ". No score yet" : "";
     li.append(el("strong", r.name), el("small", matchup + detail));
     if (r.status === "not_played" || r.markedBy) {

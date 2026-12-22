@@ -38,11 +38,12 @@ function rowFor(rec: LeagueRecord, m: Member, role: Role): Row {
   const week = currentWeek(rec);
   const game = gameOf(week, m.id);
   const side = game && sideOf(game, m.id);
-  const played = !rec.advance && !!game?.played;
+  const played = !rec.advance && !!(game?.played || m.result);
   const tap = played ? undefined : tapFor(rec, m.id);
 
   let result: string | null = null;
-  if (played && side) {
+  if (played && m.result) result = m.result;
+  else if (played && side) {
     const [us, them] = [side.mine.score, side.other.score];
     result = `${us > them ? "W" : us < them ? "L" : "T"} ${us}-${them}`;
   }
@@ -51,7 +52,7 @@ function rowFor(rec: LeagueRecord, m: Member, role: Role): Row {
     m.autopilot ? "autopilot"
     : m.ready && !rec.advance ? "ready"
     : played || tap ? "played"
-    : week && !game ? "bye"
+    : week && !week.gamesUnknown && !game ? "bye"
     : "not_played";
 
   return {
@@ -88,7 +89,7 @@ export function act(rec: LeagueRecord, action: Action, role: Role, now: number):
       const known = (id: string) => rec.snapshot.members.some((m) => m.id === id && !m.tracker);
       if (!known(action.memberId) || !known(action.byId)) throw new ActionError("That person isn't in this league.");
       const week = currentWeek(rec);
-      if (week && !gameOf(week, action.memberId)) throw new ActionError(week.noGames ? "There are no games right now." : "They have a bye this week.");
+      if (week && !week.gamesUnknown && !gameOf(week, action.memberId)) throw new ActionError(week.noGames ? "There are no games right now." : "They have a bye this week.");
       const covered = coveredBy(rec, action.memberId);
       const taps = rec.taps.filter((t) => !covered.includes(t.memberId));
       return { ...rec, taps: [...taps, { memberId: action.memberId, byId: action.byId, at: now }] };

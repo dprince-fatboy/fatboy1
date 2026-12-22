@@ -22,11 +22,48 @@ const map = (o: { league?: League; members?: Member[]; games?: Game[]; period?: 
   return toSnapshot({ league: l, period: o.period ?? l.current_period!, members: o.members ?? [member(1), member(2)], games: o.games ?? [game("Week 6", 1, -1, true)] }, { trackerName: tracker, syncEveryMs: 1 });
 };
 
-it.each(["6", "Week 6", "Wk 6"])("finds this week's games when they are labelled %s", (label) => {
-  const s = map({ games: [game("5", 1, -1), game(label, 1, -1, true), game(label, 2, -1, true, 2026), game("7", 1, 2), game("16", 2, -1)] });
-  expect(s.week).toMatchObject({ id: "40", label: "Week 6", games: [{ played: true, home: { memberId: "1", score: 28 }, away: { memberId: null, team: "Iowa" } }] });
-  expect(s.week.games).toHaveLength(1);
-  expect(s.nextWeek).toMatchObject({ label: "Week 7", games: [{ away: { memberId: "2" } }] });
+// The real league that showed week labels can't be trusted: the game said
+// Week 9, and the schedule's "9" held the following week's games.
+const real = (style: (result: string, where: string, team: string) => Partial<Member>) => {
+  const g = (week: number, label: string, home: [number, string, number], away: [number, string, number], played: boolean): Game => {
+    const side = ([id, team, score]: [number, string, number]) => ({ team, team_key: 0, score, user_id: id });
+    return { ...game(label, 1, -1, played), week, home: side(home), away: side(away) };
+  };
+  return map({
+    league: league("2027 Wk 9"),
+    members: [
+      member(1, { ...style("W 35-7", "vs", "Miami"), team_name: "Florida State", ready_to_advance: true }),
+      member(2, { ...style("", "at", "Texas"), team_name: "Alabama" }),
+      member(3, { ...style("W 59-21", "at", "Mississippi State"), team_name: "LSU", ready_to_advance: true }),
+    ],
+    games: [
+      g(8, "8", [1, "Florida State", 35], [-1, "Miami", 7], true), g(8, "8", [-1, "Texas", 0], [2, "Alabama", 0], false),
+      g(8, "8", [-1, "Mississippi State", 21], [3, "LSU", 59], true),
+      g(9, "9", [-1, "North Carolina", 0], [1, "Florida State", 0], false), g(9, "9", [-1, "Texas A&M", 0], [2, "Alabama", 0], false),
+      g(9, "9", [3, "LSU", 0], [-1, "Texas", 0], false),
+    ],
+  });
+};
+const styles = {
+  "separate fields": (result: string, _w: string, team: string) => ({ game_result: result, opponent: team }),
+  "with vs and rank": (result: string, w: string, team: string) => ({ game_result: result, opponent: `${w} 23 ${team}` }),
+  "all in one line": (result: string, w: string, team: string) => ({ game_result: `${result} ${w} 14 ${team}`.trim(), opponent: "" }),
+};
+
+it.each(Object.entries(styles))("finds the right week by opponent, not label (%s)", (_name, style) => {
+  const s = real(style);
+  const rows = buildView(newRecord(s), "player", 0).rows;
+  expect(rows.map((r) => [r.opponent, r.result, r.status])).toEqual([
+    ["vs Miami", "W 35-7", "ready"], ["at Texas", null, "not_played"], ["at Mississippi State", "W 59-21", "ready"],
+  ]);
+  expect(s.week.label).toBe("Week 9");
+  expect(s.nextWeek).toMatchObject({ label: "Week 10" });
+  expect(s.nextWeek!.games[0].home.team).toBe("North Carolina");
+});
+
+it("counts someone as played from the member list even if the schedule lags", () => {
+  const s = map({ members: [member(1, { game_result: "L 17-20", opponent: "Iowa" })], games: [game("6", 1, -1)] });
+  expect(buildView(newRecord(s), "player", 0).rows[0]).toMatchObject({ status: "played", result: "L 17-20" });
 });
 
 it("reads ready, autopilot and the tracking account", () => {
@@ -42,13 +79,10 @@ it("marks a stage with no games, such as the offseason", () => {
   expect(map({ league: league("2027 Offseason"), games: [game("6", 1, -1)] }).week).toMatchObject({ label: "Offseason", games: [], noGames: true });
 });
 
-it("matches named weeks by text", () => {
-  expect(map({ league: league("2027 Bowl Week 1"), games: [game("Bowl Week 1", 1, -1), game("1", 1, -1)] }).week.games).toHaveLength(1);
-});
-
-it("refuses to guess when games exist but can't be matched", () => {
-  expect(() => map({ games: [game("huh", 1, -1)] })).toThrow(/match/);
-  expect(() => map({ league: league("2027 Conf Champ"), members: [member(1, { opponent: "Iowa" })], games: [game("6", 1, -1)] })).toThrow(/match/);
+it("shows no matchups rather than wrong ones when the week can't be matched", () => {
+  const s = map({ members: [member(1, { opponent: "Nobody U", ready_to_advance: true }), member(2, { opponent: "Else U" })], games: [game("6", 1, -1), game("6", 2, -1)] });
+  expect(s.week).toMatchObject({ games: [], gamesUnknown: true });
+  expect(buildView(newRecord(s), "player", 0).rows).toMatchObject([{ status: "ready", opponent: null }, { status: "not_played", opponent: null }]);
 });
 
 it("refuses a member list from an older week than the league's", () => {
@@ -64,6 +98,6 @@ it("flags failed syncs, and says so before the first one", () => {
 
 it("passes on what the game said, to the commissioner only", () => {
   const rec = newRecord(map({ members: [member(1, { ready_to_advance: true, game_result: "W 35-21", opponent: "Iowa" })], games: [game("6", 1, -1)] }));
-  expect(buildView(rec, "commissioner", 0).rows[0]).toMatchObject({ status: "ready", result: null, sourceNote: expect.stringMatching(/played no.*result "W 35-21"/) });
+  expect(buildView(rec, "commissioner", 0).rows[0]).toMatchObject({ status: "ready", result: "W 35-21", sourceNote: expect.stringMatching(/result "W 35-21".*played no/) });
   expect(buildView(rec, "player", 0).rows[0].sourceNote).toBeNull();
 });

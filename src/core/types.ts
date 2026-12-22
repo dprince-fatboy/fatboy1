@@ -21,6 +21,8 @@ export interface Member {
   autopilot: boolean;
   /** The syncing service's own account. Never shown. */
   tracker: boolean;
+  /** This week's result from the game's own member list, such as "W 35-7". */
+  result?: string | null;
   /** What the source said about this week's game, word for word. */
   sourceNote?: string;
 }
@@ -31,6 +33,8 @@ export interface Week {
   games: Game[];
   /** A stage where nobody plays, such as the offseason. */
   noGames?: boolean;
+  /** Games exist, but we couldn't tell which ones belong to this week. */
+  gamesUnknown?: boolean;
 }
 
 export interface Game {
