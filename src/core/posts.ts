@@ -2,7 +2,7 @@
 import { buildView, reminderText } from "./league.ts";
 import { newFinals } from "./finals.ts";
 import type { PowerInfo } from "./power.ts";
-import { recapLines, type TopPlayer } from "./recap.ts";
+import { recapLines, recapReady, type TopPlayer } from "./recap.ts";
 import type { Game, LeagueRecord, Member, Side, Week } from "./types.ts";
 
 export interface PostState {
@@ -19,8 +19,6 @@ export interface PostState {
   recap?: { label: string; since: number };
 }
 
-/** How long to wait for every score and box score before sending the recap anyway. */
-export const RECAP_WAIT_MS = 90 * 60_000;
 /** How long before the advance the reminder goes out. */
 export const REMIND_MS = 3 * 60 * 60_000;
 
@@ -45,7 +43,7 @@ function powerLines({ rows }: PowerInfo): string[] {
 export function recapDue(rec: LeagueRecord, state: PostState | undefined, now: number): Week | null {
   const { week, lastWeek } = rec.snapshot;
   if (!state?.recap || !lastWeek || state.weekId !== week.id) return null;
-  return lastWeek.games.every((g) => g.played && g.box) || now - state.recap.since >= RECAP_WAIT_MS ? lastWeek : null;
+  return recapReady(lastWeek, state.recap.since, now) ? lastWeek : null;
 }
 
 /** The message to send now, if any, and what to remember once it has gone out. */

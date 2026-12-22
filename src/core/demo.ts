@@ -1,10 +1,11 @@
 // A made-up league, so the page can be tried before connecting a real one.
-import type { Game, LeagueRecord, Member, Snapshot, Week } from "./types.ts";
+import type { Game, LeagueRecord, Member, Side, Snapshot, Week } from "./types.ts";
 
 import { readBox, type BoxScore, type RawBox } from "./box.ts";
 import type { HistoryData, HistoryItem } from "./history.ts";
 import type { LeagueData, SeasonGame } from "./info.ts";
 import { BOARDS, type PlayersData } from "./players.ts";
+import { recapLines, type Recap } from "./recap.ts";
 import type { WaitLog } from "./waits.ts";
 import type { Commit, NewsItem, RecruitingData } from "./recruiting.ts";
 
@@ -103,6 +104,18 @@ export function demoWaits(rec: LeagueRecord): WaitLog {
 }
 
 /** Standings and past seasons that agree with whatever week the made-up league is on. */
+export function demoRecap(rec: LeagueRecord): Recap {
+  const [a, b, c] = rec.snapshot.members.filter((m) => !m.tracker);
+  const user = (m: Member, score: number, rank = 0): Side => ({ team: m.team, memberId: m.id, score, rank });
+  const other = (team: string, score: number, rank = 0): Side => ({ team, memberId: null, score, rank });
+  const lines = recapLines(rec, [
+    { away: user(a, 31), home: other("Penn State", 28, 6), played: true },
+    { away: other("Rice", 10), home: user(b, 52), played: true },
+    { away: user(c, 13), home: other("LSU", 34), played: true },
+  ], [{ stat: "Top passer", name: "D. Carter", memberId: b.id, line: "341 yards, 4 TD" }]);
+  return { label: "Last week", lines };
+}
+
 export function demoLeagueData(rec: LeagueRecord): LeagueData {
   const now = Number(rec.snapshot.week.id);
   const weekOf = (n: number, season: number): SeasonGame[] =>

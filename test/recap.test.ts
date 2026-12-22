@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { ingest, newRecord } from "../src/core/league.ts";
-import { planPost, RECAP_WAIT_MS, recapDue } from "../src/core/posts.ts";
-import { recapLines, topPlayers } from "../src/core/recap.ts";
+import { planPost, recapDue } from "../src/core/posts.ts";
+import { planRecap, RECAP_WAIT_MS, recapLines, topPlayers } from "../src/core/recap.ts";
 import type { Game, Member, Snapshot, Week } from "../src/core/types.ts";
 
 const T = 1_800_000_000_000;
@@ -62,4 +62,22 @@ it("adds power rankings to the recap, but not ones for an older week", () => {
   expect(text("Week 6").split("\n\n")[1]).toBe("**Power rankings**\n1. A\\_1 (T), 88, up 2\n2. B (T), 60, down 1\n3. C (T), 50\n4. D (T), 9");
   expect(text("Week 5")).not.toContain("Power");
   expect(text("Week 6", Array.from({ length: 14 }, () => row("X", 1, 0)))).toMatch(/12\. X.*\nThe other 2 are on the League tab\.$/);
+});
+
+it("keeps the page's recap up until the next one is ready", () => {
+  const game = (box?: string) => g(["a", 71], ["cpu", 34], { box });
+  const rec = newRecord(snap({ lastWeek: week(5, [game()]) }));
+  const first = planRecap(rec, undefined, T);
+  // Already over when this started: shown without waiting, and marked as old news.
+  expect(first.due?.label).toBe("Week 5");
+  expect(first.state.pending).toMatchObject({ label: "Week 5", old: true });
+  const shown = { label: "Week 5", lines: ["x"] };
+  const made = { ...first.state, pending: null, shown };
+  expect(planRecap(rec, made, T + 1)).toEqual({ due: null, state: made });
+
+  const later = (box?: string) => newRecord(snap({ week: week(7, []), lastWeek: { ...week(6, [game(box)]), label: "" } }));
+  const wait = planRecap(later(), made, T);
+  expect(wait).toMatchObject({ due: null, state: { shown, pending: { label: "Week 6", old: false } } });
+  expect(planRecap(later(), wait.state, T + RECAP_WAIT_MS).due).not.toBeNull();
+  expect(planRecap(later("1-1"), wait.state, T + 1).due).not.toBeNull();
 });

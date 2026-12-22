@@ -7,6 +7,7 @@ import type { LeagueRecord, Row } from "./types.ts";
 export const ALERTS = {
   final: "Another user's game is final",
   week: "A new week starts",
+  recap: "The weekly recap is ready",
   last: "Everyone's waiting on me",
   deadline: "The advance is close and I'm not done",
   opponent: "A user I still have to play is ready",

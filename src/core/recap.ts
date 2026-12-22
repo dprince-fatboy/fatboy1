@@ -1,5 +1,5 @@
-// The weekly recap: last week's user games, boiled down for the group chat.
-import type { Game, LeagueRecord, Side } from "./types.ts";
+// The weekly recap: last week's user games, boiled down for the page, phones and the group chat.
+import type { Game, LeagueRecord, Side, Week } from "./types.ts";
 
 export interface TopPlayer { stat: string; name: string; memberId: string; line: string }
 
@@ -19,8 +19,34 @@ export function topPlayers(games: { raw: unknown; users: Map<number, string> }[]
     });
 }
 
-/** `esc` protects names from the chat's formatting. */
-export function recapLines(rec: LeagueRecord, games: Game[], top: TopPlayer[], esc: (s: string) => string): string[] {
+/** How long to wait for every score and box score before making the recap anyway. */
+export const RECAP_WAIT_MS = 90 * 60_000;
+export const recapReady = (week: Week, since: number, now: number) => week.games.every((g) => g.played && g.box) || now - since >= RECAP_WAIT_MS;
+
+export interface Recap { label: string; lines: string[] }
+
+/** The recap on the page, and the one being waited for. */
+export interface RecapState {
+  weekId: string;
+  weekLabel: string;
+  /** Last week, until its recap is made. */
+  pending: { label: string; since: number; /** Finished before recaps were kept, so nobody is told. */ old: boolean } | null;
+  /** Stays up until the next one is ready. */
+  shown: Recap | null;
+}
+
+export function planRecap(rec: LeagueRecord, state: RecapState | undefined, now: number): { due: Week | null; state: RecapState } {
+  const { week, lastWeek } = rec.snapshot;
+  const next: RecapState = state?.weekId === week.id ? state : {
+    weekId: week.id, weekLabel: week.label, shown: state?.shown ?? null,
+    pending: lastWeek ? { label: lastWeek.label || state?.weekLabel || "Last week", since: now, old: !state } : null,
+  };
+  const { pending } = next;
+  return { due: pending && lastWeek && (pending.old || recapReady(lastWeek, pending.since, now)) ? lastWeek : null, state: next };
+}
+
+/** `esc` protects names from a chat's formatting. */
+export function recapLines(rec: LeagueRecord, games: Game[], top: TopPlayer[], esc: (s: string) => string = (s) => s): string[] {
   const members = rec.snapshot.members.filter((m) => !m.tracker);
   const user = (id: string | null) => members.find((m) => m.id === id);
   const label = (s: Side) => {

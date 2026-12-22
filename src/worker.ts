@@ -4,11 +4,12 @@ import page from "../dist/app.html";
 import icon180 from "../web/icons/icon-180.png";
 import icon192 from "../web/icons/icon-192.png";
 import icon512 from "../web/icons/icon-512.png";
-import { demoBox, demoHistory, demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, demoWaits, nextDemoSnapshot } from "./core/demo.ts";
+import { demoBox, demoHistory, demoLeagueData, demoPlayers, demoRecap, demoRecruiting, demoSnapshot, demoWaits, nextDemoSnapshot } from "./core/demo.ts";
 import type { BoxScore } from "./core/box.ts";
 import { buildHistory, type HistoryInfo } from "./core/history.ts";
 import { buildInfo, type LeagueData, type LeagueInfo } from "./core/info.ts";
 import { buildPlayers, type PlayersInfo } from "./core/players.ts";
+import { planRecap, recapLines, type RecapState, type TopPlayer } from "./core/recap.ts";
 import { planPost, recapDue, type PostState } from "./core/posts.ts";
 import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
@@ -16,7 +17,7 @@ import { ALERTS, planAlerts, type Alert, type AlertKind, type AlertState } from 
 import { newPushKeys, senderToken, sendPush, validSubscription, type PushKeys, type Sent, type Subscription } from "./push.ts";
 import { SERVICE_WORKER } from "./sw.ts";
 import { noteWaits, type WaitLog } from "./core/waits.ts";
-import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
+import type { Action, LeagueRecord, Role, View, Week } from "./core/types.ts";
 import { fetchBox, fetchHistory, fetchLeague, fetchPlayers, fetchRecruiting, fetchTopPlayers, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
 
 interface Env {
@@ -51,12 +52,19 @@ interface Phone {
   sub: Subscription;
   memberId: string;
   wants: AlertKind[];
+  /** Set once the person has been offered the recap. */
+  recap?: true;
   /** Fingerprint of the link it signed up with, so changing a leaked code cuts it off. */
   link: string;
   /** The page's address without its secret part; push services ask who is sending. */
   origin: string;
 }
 type PhoneAnswer = { phone: { memberId: string; wants: AlertKind[] } | null } | { error: string };
+/** Phones that had every notification on before recaps existed get those too. */
+const wantsOf = (p: Phone): AlertKind[] => {
+  const all = Object.keys(ALERTS) as AlertKind[];
+  return !p.recap && all.every((k) => k === "recap" || p.wants.includes(k)) ? all : p.wants;
+};
 const MAX_PHONES = 200;
 const MAX_ANNOUNCEMENT = 500;
 const fingerprint = async (s: string) =>
@@ -179,12 +187,16 @@ export class League extends DurableObject<Env> {
       if (!s) return;
       // Trouble here must not hold up Discord.
       await this.alert(s.rec).catch((e) => console.error("Notifications:", e));
+      // The page and Discord usually want the same players, so they're only fetched once.
+      let found: Promise<TopPlayer[]> | undefined;
+      const best = (week: Week) => (found ??= fetchTopPlayers(this.api(), week.games.flatMap((g) => g.box ?? [])));
+      await this.recap(s.rec, best).catch((e) => console.error("Recap:", e));
       if (!url) return;
       const state = await this.ctx.storage.get<PostState>("posts");
       const now = Date.now();
       const recap = recapDue(s.rec, state, now);
       const [top, league] = recap
-        ? await Promise.all([fetchTopPlayers(this.api(), recap.games.flatMap((g) => g.box ?? [])), this.leagueData(s.rec)])
+        ? await Promise.all([best(recap), this.leagueData(s.rec)])
         : [[], undefined];
       const plan = planPost(s.rec, state, now, top, league && buildInfo(s.rec, league).power);
       if (plan.text) {
@@ -212,8 +224,25 @@ export class League extends DurableObject<Env> {
     if (!plan.alerts.length) return;
     await Promise.all((await this.phones()).map(async ([key, phone]) => {
       for (const a of plan.alerts)
-        if (a.memberId === phone.memberId && phone.wants.includes(a.kind)) await this.push(key, phone, a);
+        if (a.memberId === phone.memberId && wantsOf(phone).includes(a.kind)) await this.push(key, phone, a);
     }));
+  }
+
+  /** Keeps last week's recap for the League tab, and tells phones when a new one is ready. */
+  private async recap(rec: LeagueRecord, best: (week: Week) => Promise<TopPlayer[]>): Promise<void> {
+    const before = await this.ctx.storage.get<RecapState>("recap");
+    const { due, state } = planRecap(rec, before, Date.now());
+    const pending = state.pending;
+    let after = state;
+    if (due && pending) {
+      const lines = recapLines(rec, due.games, await best(due));
+      after = { ...state, pending: null, shown: lines.length ? { label: pending.label, lines } : state.shown };
+    }
+    if (JSON.stringify(after) !== JSON.stringify(before)) await this.ctx.storage.put("recap", after);
+    const { shown } = after;
+    if (!due || !pending || pending.old || !shown || shown === state.shown) return;
+    const news = { title: `${shown.label} recap`, body: shown.lines.join("\n").slice(0, 1500), kind: "recap" };
+    await Promise.all((await this.phones()).map(([key, phone]) => (wantsOf(phone).includes("recap") ? this.push(key, phone, news) : null)));
   }
 
   /** Every phone with notifications on, dropping any that signed up with a link that has since changed. */
@@ -289,7 +318,7 @@ export class League extends DurableObject<Env> {
       const key = `phone:${await fingerprint(endpoint)}`;
       if (!(await this.ctx.storage.get(key)) && (await this.ctx.storage.list({ prefix: "phone:" })).size >= MAX_PHONES) return { error: "Too many phones have notifications on." };
       const wants = (Object.keys(ALERTS) as AlertKind[]).filter((k) => Array.isArray(r.wants) && r.wants.includes(k));
-      const phone: Phone = { sub: { endpoint, keys: { p256dh, auth } }, memberId: r.memberId as string, wants, link: await fingerprint(code), origin };
+      const phone: Phone = { sub: { endpoint, keys: { p256dh, auth } }, memberId: r.memberId as string, wants, recap: true, link: await fingerprint(code), origin };
       await this.ctx.storage.put(key, phone);
       return { phone: { memberId: phone.memberId, wants } };
     }
@@ -305,7 +334,7 @@ export class League extends DurableObject<Env> {
       if (sent === "gone") return { error: "This phone's sign-up has expired. Reload the page and turn notifications on again." };
       if (sent !== "ok") return { error: `The test didn't go through. ${sent.problem}` };
     }
-    return { phone: phone ? { memberId: phone.memberId, wants: phone.wants } : null };
+    return { phone: phone ? { memberId: phone.memberId, wants: wantsOf(phone) } : null };
   }
 
   private async send(url: string, content: string): Promise<string | null> {
@@ -360,10 +389,10 @@ export class League extends DurableObject<Env> {
   async info(): Promise<Page<LeagueInfo>> {
     const s = await this.saved();
     if (!s) return { error: NOT_CONNECTED };
-    if (s.source === "demo") return { page: buildInfo(s.rec, demoLeagueData(s.rec), demoWaits(s.rec)) };
+    if (s.source === "demo") return { page: buildInfo(s.rec, demoLeagueData(s.rec), demoWaits(s.rec), demoRecap(s.rec)) };
     const data = await this.leagueData(s.rec);
     if (!data) return { error: "Standings and schedules aren't available right now. Try again in a few minutes." };
-    return { page: buildInfo(s.rec, data, await this.ctx.storage.get<WaitLog>("waits")) };
+    return { page: buildInfo(s.rec, data, await this.ctx.storage.get<WaitLog>("waits"), (await this.ctx.storage.get<RecapState>("recap"))?.shown) };
   }
 
   async recruiting(role: Role): Promise<Page<RecruitingInfo>> {

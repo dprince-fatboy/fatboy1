@@ -480,6 +480,18 @@ export function mountApp(backend: Backend) {
 
   function drawInfo(info: LeagueInfo): HTMLElement[] {
     const out: HTMLElement[] = [];
+    if (info.recap) {
+      const ul = el("ul");
+      for (const line of info.recap.lines) {
+        // "Biggest win: ..." reads better with its title on its own line.
+        const [, title, rest] = line.match(/^([A-Z][a-z]+ [a-z]+): (.*)$/) ?? [];
+        const li = el("li", "", { className: "plain race" });
+        if (title) li.append(el("small", title), rest);
+        else li.textContent = line;
+        ul.append(li);
+      }
+      out.push(el("h2", `${info.recap.label} recap`), ul);
+    }
     if (info.next) {
       const ul = el("ul");
       for (const g of info.next.games) ul.append(el("li", `${g.away} at ${g.home}`, { className: g.users ? "plain users" : "plain" }));
