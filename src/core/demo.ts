@@ -2,6 +2,7 @@
 import type { Game, LeagueRecord, Member, Snapshot, Week } from "./types.ts";
 
 import type { LeagueData, SeasonGame } from "./info.ts";
+import { BOARDS, type PlayersData } from "./players.ts";
 import type { Commit, NewsItem, RecruitingData } from "./recruiting.ts";
 
 const MIN = 60_000;
@@ -139,4 +140,41 @@ export function demoRecruiting(): RecruitingData {
     { ...pick(6, 0), when: "Week 4", kind: "flip", to: "Penn State", from: "Wisconsin" },
   ];
   return { classes, commits, news };
+}
+
+/** Made-up stars. One Heisman candidate plays for a school nobody in the league coaches. */
+export function demoPlayers(): PlayersData {
+  const first = ["Jamal", "Eli", "Tate", "Quincy", "Rashad", "Beau", "Marcel", "Drew"];
+  const last = ["Harden", "Sloan", "Whitaker", "Gaines", "Boone", "Ellery", "Rhodes", "Kirby"];
+  const boards: [positions: string[], top: number, step: number][] = [
+    [["QB"], 1894, 143], [["QB"], 19, 2], [["HB"], 812, 71], [["HB"], 11, 1], [["WR", "WR", "TE"], 655, 48],
+    [["WR", "WR", "TE"], 8, 1], [["MIKE", "SS", "WILL"], 58, 4], [["LEDG", "REDG", "DT"], 7.5, 0.5], [["CB", "FS"], 4, 0.4],
+  ];
+  const player = (n: number) => `${first[n % 8]} ${last[(n * 3 + (n >> 3)) % 8]}`;
+  return {
+    heisman: {
+      asOf: "2027, Week 6",
+      players: [
+        { rank: 1, name: player(3), position: "QB", year: "JR", team: "Ohio State", memberId: id(1), game: "W 31-17 vs Iowa", line: "24/31, 318 yards, 3 TD", isNew: false, moved: 1 },
+        { rank: 2, name: "Colt Mabry", position: "HB", year: "SR", team: "Georgia", memberId: null, game: "W 28-10 vs Auburn", line: "22 carries, 141 yards, 2 TD", isNew: false, moved: -1 },
+        { rank: 3, name: player(0), position: "QB", year: "SO", team: "Texas", memberId: id(0), game: "L 21-24 at Baylor", line: "19/33, 266 yards, 2 TD", isNew: false, moved: 0 },
+        { rank: 4, name: player(5), position: "WR", year: "JR", team: "LSU", memberId: id(5), game: "W 35-20 vs Duke", line: "9 catches, 164 yards, 2 TD", isNew: true, moved: 0 },
+      ],
+    },
+    leaders: {
+      asOf: "2027, Week 6",
+      unmatched: null,
+      boards: boards.map(([positions, top, step], b) => {
+        // Passing yards and touchdowns belong to the same players, and so on.
+        const group = b < 6 ? b >> 1 : b;
+        return {
+        board: BOARDS[b],
+        players: people.map((_, k) => ({
+          name: player(group * 8 + ((k * 3 + 3 + group * 5) % 8)), position: positions[k % positions.length],
+          memberId: id((k * 5 + 1 + group * 3) % people.length), value: b === 7 ? top - step * k : Math.round(top - step * k),
+        })),
+        };
+      }),
+    },
+  };
 }

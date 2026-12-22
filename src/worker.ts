@@ -1,12 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 import { DynastyClient } from "cfb27-dynasty";
 import page from "../dist/app.html";
-import { demoLeagueData, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
+import { demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
 import { buildInfo, type LeagueData, type LeagueInfo } from "./core/info.ts";
+import { buildPlayers, type PlayersInfo } from "./core/players.ts";
 import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
 import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
-import { fetchLeague, fetchRecruiting, toLeagueData, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
+import { fetchLeague, fetchPlayers, fetchRecruiting, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
 
 interface Env {
   LEAGUE: DurableObjectNamespace<League>;
@@ -150,16 +151,34 @@ export class League extends DurableObject<Env> {
     if (!s) return { error: NOT_CONNECTED };
     if (s.source === "demo") return { page: buildRecruiting(s.rec, demoRecruiting()) };
     const data = await this.perUpdate("recruiting", s.rec.snapshot.syncedAt, async () => {
-      const client = this.api();
-      const [found, members] = await Promise.all([fetchRecruiting(client), client.listMembers()]);
-      const keys = new Map(members.data.map((m) => [m.team_key, String(m.user_id)]));
+      const [found, keys] = await Promise.all([fetchRecruiting(this.api()), this.teamKeys()]);
       return { data: toRecruiting(found, s.rec.snapshot.members, keys), complete: !found.notYet.length };
     });
-    if (!data) {
-      const why = role === "commissioner" ? ` Reason: ${this.reasons.get("recruiting")}` : "";
-      return { error: `Recruiting isn't available right now. Try again in a few minutes.${why}` };
-    }
+    if (!data) return this.unavailable("recruiting", "Recruiting isn't", role);
     return { page: buildRecruiting(s.rec, data) };
+  }
+
+  async players(role: Role): Promise<Page<PlayersInfo>> {
+    const s = await this.saved();
+    if (!s) return { error: NOT_CONNECTED };
+    if (s.source === "demo") return { page: buildPlayers(s.rec, demoPlayers(), role) };
+    const data = await this.perUpdate("players", s.rec.snapshot.syncedAt, async () => {
+      const [found, keys] = await Promise.all([fetchPlayers(this.api()), this.teamKeys()]);
+      return { data: toPlayers(found, keys), complete: !!found.heisman && !!found.stats };
+    });
+    if (!data) return this.unavailable("players", "Player stats aren't", role);
+    return { page: buildPlayers(s.rec, data, role) };
+  }
+
+  /** User ids by the team they coach. */
+  private async teamKeys(): Promise<Map<number, string>> {
+    const members = await this.api().listMembers();
+    return new Map(members.data.map((m) => [m.team_key, String(m.user_id)]));
+  }
+
+  private unavailable(key: string, what: string, role: Role): { error: string } {
+    const why = role === "commissioner" ? ` Reason: ${this.reasons.get(key)}` : "";
+    return { error: `${what} available right now. Try again in a few minutes.${why}` };
   }
 
   private async askLeagueData(): Promise<{ data: LeagueData; complete: boolean }> {
@@ -242,8 +261,8 @@ export default {
       const result = (await league.view(role)) as Result;
       return "error" in result ? json(result, 503) : json(result.view);
     }
-    if ((path === "info" || path === "recruiting") && req.method === "GET") {
-      const result = (await (path === "info" ? league.info() : league.recruiting(role))) as Page<unknown>;
+    if ((path === "info" || path === "recruiting" || path === "players") && req.method === "GET") {
+      const result = (await (path === "info" ? league.info() : league[path](role))) as Page<unknown>;
       return "error" in result ? json(result, 503) : json(result.page);
     }
     if (path === "act" && req.method === "POST") {

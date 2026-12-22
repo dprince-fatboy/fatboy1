@@ -52,8 +52,8 @@ details { margin-top: 16px; }
 summary { cursor: pointer; font-weight: 600; min-height: 44px; padding-block: 10px; }
 #source-list { font-size: 15px; overflow-wrap: anywhere; }
 
-#tabs { display: grid; grid-template-columns: repeat(3, auto); margin-bottom: 20px; border: 2px solid var(--leather); border-radius: 6px; overflow: hidden; }
-#tabs button { padding-inline: 6px; border: 0; border-radius: 0; background: transparent; color: var(--ink); }
+#tabs { display: grid; grid-template-columns: repeat(4, auto); margin-bottom: 20px; border: 2px solid var(--leather); border-radius: 6px; overflow: hidden; }
+#tabs button { padding-inline: 4px; border: 0; border-radius: 0; background: transparent; color: var(--ink); }
 #tabs button[aria-pressed="true"] { background: var(--leather); color: var(--leather-ink); }
 #tabs button:focus-visible { outline-offset: -4px; }
 .page h2 { font: 800 28px/1 var(--display); margin: 32px 0 8px; }
@@ -68,6 +68,10 @@ th.num, td.num { text-align: end; padding-right: 0; padding-left: 10px; white-sp
 td small { display: block; color: var(--soft); font-size: 14px; }
 button.name { background: transparent; border: 0; color: var(--ink); padding: 4px 0; text-align: start; font-size: 18px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .when { display: block; color: var(--soft); font-size: 14px; }
+.lead { flex: 1; }
+.lead small, .race small { display: block; color: var(--soft); font-size: 14px; font-weight: 400; }
+.race { font-weight: 700; }
+.race.users small { color: inherit; }
 .bad { border-left: 4px solid var(--flag); }
 .series { font: 700 26px/1 var(--display); white-space: nowrap; }
 .page details { margin: 0; border-bottom: 1px solid var(--line); }

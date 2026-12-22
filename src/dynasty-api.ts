@@ -1,8 +1,11 @@
 // Reads the real league from Dynasty API and turns it into a Snapshot.
 // Several fields are documented only as "string", so anything unrecognised is
 // an error or a logged warning rather than a guess shown as fact.
-import { DynastyApiError, NotFoundError, DynastyClient, type Game as ApiGame, type League as ApiLeague, type Member as ApiMember, type Period, type Recruit, type RecruitEvent, type RecruitingClass, type Standing as ApiStanding } from "cfb27-dynasty";
+import {
+  DynastyApiError, DynastyClient, NotFoundError, type Game as ApiGame, type HeismanRank, type League as ApiLeague, type Member as ApiMember, type Period, type PlayerStat, type Recruit, type RecruitEvent, type RecruitingClass, type Standing as ApiStanding,
+} from "cfb27-dynasty";
 import type { LeagueData, SeasonGame } from "./core/info.ts";
+import { BOARDS, type Board, type PlayersData } from "./core/players.ts";
 import { schoolKey, type Commit, type NewsItem, type RecruitingData } from "./core/recruiting.ts";
 import type { Game, Snapshot, Week } from "./core/types.ts";
 
@@ -168,6 +171,17 @@ export function toLeagueData(d: ApiData, standings: ApiStanding[], past: LeagueD
   };
 }
 
+/** null when Dynasty API hasn't collected it yet; it does weekly lists apart from scores. */
+async function ifCollected<T>(name: string, call: Promise<T>): Promise<T | null> {
+  try {
+    return await call;
+  } catch (e) {
+    // "Not found or not synced yet", so it's a wait and not a failure.
+    if (e instanceof NotFoundError) return null;
+    throw new Error(`${name}: ${e instanceof DynastyApiError ? `${e.status} ${e.code}` : e instanceof Error ? e.name : "unknown"}`);
+  }
+}
+
 export interface ApiRecruiting {
   classes: RecruitingClass[];
   recruits: Recruit[];
@@ -181,13 +195,9 @@ export async function fetchRecruiting(client: DynastyClient): Promise<ApiRecruit
   const slow = { timeoutMs: 20_000 };
   const notYet: ApiRecruiting["notYet"] = [];
   const list = async <T>(name: ApiRecruiting["notYet"][number], call: Promise<{ data: T[] | null }>): Promise<T[]> => {
-    try {
-      return (await call).data ?? [];
-    } catch (e) {
-      // "Not found or not synced yet", so it's a wait and not a failure.
-      if (e instanceof NotFoundError) { notYet.push(name); return []; }
-      throw new Error(`${name}: ${e instanceof DynastyApiError ? `${e.status} ${e.code}` : e instanceof Error ? e.name : "unknown"}`);
-    }
+    const found = await ifCollected(name, call);
+    if (!found) notYet.push(name);
+    return found?.data ?? [];
   };
   const [classes, recruits, events] = await Promise.all([
     list("classes", client.listRecruitingClasses({ type: "overall" }, slow)),
@@ -239,4 +249,69 @@ export function toRecruiting(d: ApiRecruiting, members: { id: string; team: stri
     }];
   });
   return { classes: mine, commits, news: news.slice(0, 200), waiting: d.notYet.includes("classes") };
+}
+
+export interface ApiPlayers {
+  heisman: { period: Period; data: HeismanRank[] | null } | null;
+  stats: { period: Period; data: PlayerStat[] | null } | null;
+}
+
+export async function fetchPlayers(client: DynastyClient): Promise<ApiPlayers> {
+  const slow = { timeoutMs: 20_000 };
+  const [heisman, stats] = await Promise.all([
+    ifCollected("heisman", client.listHeismanWatch({}, slow)),
+    ifCollected("player stats", client.listPlayerStats({}, slow)),
+  ]);
+  return { heisman, stats };
+}
+
+// Dynasty API documents only "passYards" and "defenseSacks", so accept the usual
+// spellings of the rest. Exact matches only: a near miss could be another stat.
+const spell = (heads: string[], tails: string[]) => heads.flatMap((h) => tails.map((t) => h + t));
+const YARDS = ["yards", "yds"], TDS = ["touchdowns", "touchdown", "tds", "td"];
+const DEFENSE = ["defense", "defensive", "def"];
+const SPELLINGS: Record<Board, string[]> = {
+  "Passing yards": spell(["pass", "passing"], YARDS),
+  "Passing touchdowns": spell(["pass", "passing"], TDS),
+  "Rushing yards": spell(["rush", "rushing"], YARDS),
+  "Rushing touchdowns": spell(["rush", "rushing"], TDS),
+  "Receiving yards": spell(["receiving", "receive", "rec", "reception", "receptions"], YARDS),
+  "Receiving touchdowns": spell(["receiving", "receive", "rec", "reception", "receptions"], TDS),
+  Tackles: [...spell(DEFENSE, ["totaltackles", "tacklestotal", "tackles"]), "totaltackles", "tackles"],
+  Sacks: [...spell(DEFENSE, ["sacks"]), "sacks"],
+  // A bare "interceptions" could be the ones a quarterback threw.
+  Interceptions: spell(DEFENSE, ["interceptions", "interception", "ints", "int"]),
+};
+const LEADERS_KEPT = 25;
+
+export function toPlayers(d: ApiPlayers, teamKeys: Map<number, string>): PlayersData {
+  const asOf = (p: Period) => `${p.season}, ${weekLabel(p.season_text)}`;
+  const heisman = d.heisman && {
+    asOf: asOf(d.heisman.period),
+    players: (d.heisman.data ?? []).map((h) => ({
+      rank: h.rank, name: h.name, position: h.position, year: h.class_year, team: h.team_name, memberId: teamKeys.get(h.team_key) ?? null,
+      game: h.last_game, line: h.stat_line, isNew: h.new, moved: h.movement,
+    })),
+  };
+  if (!d.stats) return { heisman, leaders: null };
+
+  const players = d.stats.data ?? [];
+  // Players may carry only the stats they have, so gather names from everyone.
+  const sent = [...new Set(players.flatMap((p) => Object.keys(p.stats ?? {})))].sort();
+  const bySpelling = new Map(sent.map((name) => [name.toLowerCase().replace(/[^a-z]/g, ""), name]));
+  const missing: Board[] = [];
+  const boards = BOARDS.flatMap((board) => {
+    const stat = SPELLINGS[board].map((x) => bySpelling.get(x)).find((x) => x !== undefined);
+    if (stat === undefined) { missing.push(board); return []; }
+    return [{
+      board,
+      players: players
+        .filter((p) => teamKeys.has(p.team_key) && p.stats[stat] > 0)
+        .sort((x, y) => y.stats[stat] - x.stats[stat])
+        .slice(0, LEADERS_KEPT)
+        .map((p) => ({ name: p.name, position: p.position, memberId: teamKeys.get(p.team_key)!, value: p.stats[stat] })),
+    }];
+  });
+  // Before anyone has played there are no stats to recognise, which isn't a problem.
+  return { heisman, leaders: { asOf: asOf(d.stats.period), boards, unmatched: missing.length && sent.length ? { boards: missing, sent } : null } };
 }

@@ -1,5 +1,6 @@
 import { reminderText } from "../src/core/league.ts";
 import type { LeagueInfo } from "../src/core/info.ts";
+import type { PlayersInfo } from "../src/core/players.ts";
 import type { RecruitingInfo } from "../src/core/recruiting.ts";
 import type { Action, Row, Status, View } from "../src/core/types.ts";
 
@@ -12,6 +13,8 @@ export interface Backend {
   info(): Promise<LeagueInfo>;
   /** Everything on the Recruiting tab. */
   recruiting(): Promise<RecruitingInfo>;
+  /** Everything on the Stats tab. */
+  players(): Promise<PlayersInfo>;
   act(action: Action | DemoAction): Promise<View>;
   /** Extra buttons to show for a made-up league. */
   demoButtons?: { label: string; run: () => Promise<View> }[];
@@ -219,11 +222,12 @@ export function mountApp(backend: Backend) {
   const tabs = {
     league: loader($("league-page"), () => backend.info(), drawInfo),
     recruiting: loader($("recruiting-page"), () => backend.recruiting(), drawRecruiting),
+    players: loader($("players-page"), () => backend.players(), drawPlayers),
   };
   let tab: "week" | keyof typeof tabs = "week";
   function showTab(next: typeof tab) {
     tab = next;
-    for (const t of ["week", "league", "recruiting"] as const) {
+    for (const t of ["week", "league", "recruiting", "players"] as const) {
       $(`tab-${t}`).setAttribute("aria-pressed", String(t === tab));
       $(`${t}-page`).hidden = t !== tab;
     }
@@ -231,7 +235,7 @@ export function mountApp(backend: Backend) {
     loadTab();
   }
   const loadTab = () => { if (tab !== "week") void tabs[tab](); };
-  for (const t of ["week", "league", "recruiting"] as const) $(`tab-${t}`).onclick = () => showTab(t);
+  for (const t of ["week", "league", "recruiting", "players"] as const) $(`tab-${t}`).onclick = () => showTab(t);
 
   function loader<T>(page: HTMLElement, load: () => Promise<T>, drawIt: (data: T) => HTMLElement[]) {
     let last = "";
@@ -289,6 +293,46 @@ export function mountApp(backend: Backend) {
       table.append(tr);
     }
     openSheet(`${c.name}'s class`, c.commits.length ? table : el("p", c.total ? "The names aren't available yet." : "No commits yet."));
+  }
+
+  function drawPlayers(info: PlayersInfo): HTMLElement[] {
+    const notYet = (what: string) => el("p", `Dynasty API hasn't collected ${what} for this league yet. It does that weekly, so check again after the next advance.`);
+    const out: HTMLElement[] = [el("h2", "Heisman Watch")];
+    if (!info.heisman) out.push(notYet("the Heisman Watch"));
+    else if (!info.heisman.players.length) out.push(el("p", "Nobody is on the Heisman Watch yet."));
+    else {
+      out.push(el("p", `${info.heisman.asOf}. Your league's players are in yellow.`));
+      const ul = el("ul");
+      for (const p of info.heisman.players) {
+        const li = el("li", `${p.rank}. ${p.name}`, { className: `plain race${p.user ? " users" : ""}` });
+        li.append(...[[p.about, p.trend].filter(Boolean).join(". "), p.line, p.game].filter(Boolean).map((t) => el("small", t)));
+        ul.append(li);
+      }
+      out.push(ul);
+    }
+
+    out.push(el("h2", "Season leaders"));
+    const l = info.leaders;
+    if (!l) out.push(notYet("player stats"));
+    else {
+      out.push(el("p", l.boards.length ? `${l.asOf}. Only players on your league's teams. Tap one to see the top ${Math.max(...l.boards.map((b) => b.players.length))}.` : "No player stats to show yet."));
+      for (const b of l.boards) {
+        const d = el("details"), s = el("summary"), lead = el("span", b.board, { className: "lead" });
+        lead.append(el("small", `${b.players[0].name}, ${b.players[0].about}`));
+        s.append(lead, el("span", b.players[0].value, { className: "series" }));
+        const table = el("table");
+        b.players.forEach((p, i) => {
+          const tr = el("tr"), who = el("td", `${i + 1}. ${p.name}`);
+          who.append(el("small", p.about));
+          tr.append(who, el("td", p.value, { className: "num" }));
+          table.append(tr);
+        });
+        d.append(s, table);
+        out.push(d);
+      }
+      if (l.note) out.push(el("p", `Only you can see this. ${l.note}`));
+    }
+    return out;
   }
 
   /** A read-only dialog that opens scrolled to the top. */
