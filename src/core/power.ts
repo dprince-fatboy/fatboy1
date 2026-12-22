@@ -27,11 +27,61 @@ const UNRANKED = 0.2;
 
 interface Tally { member: Member; wins: number; losses: number; ties: number; margin: number; quality: number; best: { worth: number; margin: number; text: string } | null }
 
-export function powerRankings(members: Member[], data: LeagueData): PowerInfo | null {
+export interface StoryInfo {
+  /** Finished weeks, oldest first. */
+  weeks: string[];
+  /** Everyone's place after each week; null before their first game. In today's order. */
+  lines: { id: string; name: string; places: (number | null)[] }[];
+  /** Such as "Biggest climb: Mike, 6th to 2nd after Week 4". */
+  moments: string[];
+}
+
+const place = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+
+/** Finished weeks only: half a week's results would reward whoever played first. */
+function finished(data: LeagueData): SeasonGame[] {
   const season = data.seasons.find((s) => s.season === data.season)?.games ?? [];
   const now = season.find((g) => g.current)?.week ?? Infinity;
-  // Half a week's results would reward whoever played first.
-  const done = season.filter((g) => g.played && g.week < now);
+  return season.filter((g) => g.played && g.week < now);
+}
+
+/** The season so far as places in the power rankings; null until there are two weeks to compare. */
+export function seasonStory(members: Member[], data: LeagueData): StoryInfo | null {
+  const done = finished(data);
+  const cuts = [...new Set(done.map((g) => g.week))].sort((x, y) => x - y)
+    .map((week) => ({ week, ids: rank(members, done.filter((g) => g.week <= week)).map((r) => r.id) }))
+    .filter((c) => c.ids.length);
+  if (cuts.length < 2) return null;
+  const weeks = cuts.map(({ week }) => {
+    const labels = new Set(done.filter((g) => g.week === week).map((g) => g.label));
+    // Bowls share a week, so one bowl's name doesn't fit them all.
+    return labels.size === 1 ? [...labels][0] : "Bowls";
+  });
+  const nameOf = new Map(members.map((m) => [m.id, m.name]));
+  const lines = cuts.at(-1)!.ids.map((id) => ({
+    id, name: nameOf.get(id)!, places: cuts.map((c) => (c.ids.includes(id) ? c.ids.indexOf(id) + 1 : null)),
+  }));
+
+  const moves = lines.flatMap((l) => l.places.flatMap((to, i) => {
+    const from = i ? l.places[i - 1] : null;
+    return from && to ? [{ by: from - to, text: `${l.name}, ${place(from)} to ${place(to)}${weeks[i] && ` after ${weeks[i]}`}` }] : [];
+  }));
+  const top = lines.map((l) => ({ name: l.name, n: l.places.filter((p) => p === 1).length }));
+  const most = Math.max(...top.map((t) => t.n));
+  const climb = moves.reduce((x, y) => (y.by > x.by ? y : x), { by: 0, text: "" });
+  const fall = moves.reduce((x, y) => (y.by < x.by ? y : x), { by: 0, text: "" });
+  return {
+    weeks, lines,
+    moments: [
+      `Most weeks at No. 1: ${top.filter((t) => t.n === most).map((t) => t.name).join(" and ")}, ${most}`,
+      ...(climb.by ? [`Biggest climb: ${climb.text}`] : []),
+      ...(fall.by ? [`Biggest fall: ${fall.text}`] : []),
+    ],
+  };
+}
+
+export function powerRankings(members: Member[], data: LeagueData): PowerInfo | null {
+  const done = finished(data);
   const last = Math.max(...done.map((g) => g.week));
   const rows = rank(members, done);
   if (!rows.length) return null;

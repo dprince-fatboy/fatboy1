@@ -2,6 +2,7 @@ import { reminderText } from "../src/core/league.ts";
 import type { BoxScore } from "../src/core/box.ts";
 import type { HistoryInfo } from "../src/core/history.ts";
 import type { LeagueInfo } from "../src/core/info.ts";
+import type { StoryInfo } from "../src/core/power.ts";
 import type { PlayersInfo } from "../src/core/players.ts";
 import type { RecruitingInfo } from "../src/core/recruiting.ts";
 import type { Action, Row, Status, View } from "../src/core/types.ts";
@@ -57,6 +58,53 @@ function ago(ms: number) {
   const h = Math.round(min / 60);
   if (h < 48) return `${h} ${h === 1 ? "hour" : "hours"} ago`;
   return `${Math.round(h / 24)} days ago`;
+}
+
+/** Everyone's line is quiet except the one being followed, so colour never has to tell people apart. */
+function drawStory(story: StoryInfo, meId?: string): HTMLElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const make = (tag: string, attrs: Record<string, string | number>, text = "") => {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    node.textContent = text;
+    return node;
+  };
+  const { weeks, lines, moments } = story;
+  const row = 30, left = 26, right = 244, foot = 14 + lines.length * row;
+  const x = (i: number) => left + (i * (right - left)) / (weeks.length - 1);
+  const y = (n: number) => 14 + (n - 1) * row;
+  const box = el("div", "", { className: "story" });
+  const svg = make("svg", { viewBox: `0 0 360 ${foot + 8}`, role: "img", "aria-label": "Power ranking places by week" });
+  const said = el("p");
+  said.setAttribute("aria-live", "polite");
+  lines.forEach((_, i) => svg.append(make("text", { x: 0, y: y(i + 1) + 5, class: "axis" }, String(i + 1))));
+  svg.append(make("text", { x: left, y: foot + 4, class: "axis" }, weeks[0]), make("text", { x: right, y: foot + 4, class: "axis", "text-anchor": "end" }, weeks.at(-1)!));
+
+  const pick = (id: string) => {
+    for (const g of svg.querySelectorAll("g")) g.classList.toggle("on", g.dataset.id === id);
+    // Drawn last, so it sits on top of the others.
+    svg.append(svg.querySelector("g.on")!);
+    const l = lines.find((p) => p.id === id)!;
+    said.textContent = `${l.name}: ${l.places.map((p, i) => `${weeks[i]} ${p ? `#${p}` : "not ranked"}`).join(", ")}`;
+  };
+  for (const l of lines) {
+    const g = make("g", { "data-id": l.id, role: "button", tabindex: 0, "aria-label": `Follow ${l.name}` });
+    const at = l.places.flatMap((p, i) => (p ? [`${x(i)},${y(p)}`] : []));
+    const [endX, endY] = at.at(-1)!.split(",");
+    g.append(
+      make("polyline", { points: at.join(" "), class: "hit" }), make("polyline", { points: at.join(" "), class: "path" }),
+      make("circle", { cx: endX, cy: endY, r: 5 }),
+      make("rect", { x: right + 6, y: Number(endY) - row / 2, width: 110, height: row, class: "hit" }),
+      make("text", { x: right + 12, y: Number(endY) + 6 }, l.name.length > 16 ? `${l.name.slice(0, 15)}…` : l.name));
+    g.addEventListener("click", () => pick(l.id));
+    g.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") pick(l.id); });
+    svg.append(g);
+  }
+  pick(lines.some((l) => l.id === meId) ? meId! : lines[0].id);
+  const ul = el("ul");
+  ul.append(...moments.map((t) => el("li", t, { className: "plain" })));
+  box.append(svg, said, ul);
+  return box;
 }
 
 export function mountApp(backend: Backend) {
@@ -446,6 +494,29 @@ export function mountApp(backend: Backend) {
       out.push(table);
     } else out.push(el("p", "Standings will show once the season has started."));
 
+    out.push(el("h2", "Playoff picture"));
+    const { playoff } = info;
+    if (typeof playoff === "string")
+      out.push(el("p", playoff === "early" ? "This starts once games have been played and the Top 25 is out." : "The field is set, so there's nothing left to project."));
+    else {
+      out.push(el("p", "The 12 teams that would get in if the season ended today."));
+      const ul = el("ul");
+      for (const u of playoff.users) {
+        const li = el("li"), who = el("span", u.name, { className: "lead race" });
+        who.append(el("small", u.team), el("small", u.about));
+        li.append(who, el("span", u.status === "in" ? `In, #${u.seed}` : u.status === "bubble" ? "Bubble" : "Out", { className: "series" }));
+        ul.append(li);
+      }
+      const field = el("details"), all = el("ul");
+      for (const t of playoff.field) {
+        const li = el("li", `${t.seed}. ${t.name}`, { className: `plain race${t.user ? " users" : ""}` });
+        li.append(el("small", t.about));
+        all.append(li);
+      }
+      field.append(el("summary", "See all 12 teams"), all, el("h3", "First round"), ...playoff.games.map((g) => el("p", g)));
+      out.push(ul, field);
+    }
+
     out.push(el("h2", "Power rankings"));
     if (info.power) {
       out.push(el("p", `${info.power.through ? `Through ${info.power.through}. ` : ""}Half is record, a quarter is winning margin and a quarter is who they've beaten.`));
@@ -459,6 +530,10 @@ export function mountApp(backend: Backend) {
       });
       out.push(ol);
     } else out.push(el("p", "These start once the first week is finished."));
+
+    out.push(el("h2", "Season story"));
+    if (info.story) out.push(el("p", "Everyone's place in the power rankings, week by week. Tap a name to follow them."), drawStory(info.story, me()?.id));
+    else out.push(el("p", "This starts once two weeks are finished."));
 
     out.push(el("h2", "Who's holding us up"));
     const { waits } = info;

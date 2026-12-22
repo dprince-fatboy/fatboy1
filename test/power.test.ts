@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { LeagueData, SeasonGame } from "../src/core/info.ts";
-import { powerRankings } from "../src/core/power.ts";
+import { powerRankings, seasonStory } from "../src/core/power.ts";
 import type { Member } from "../src/core/types.ts";
 
 const m = (id: string): Member => ({ id, name: id.toUpperCase(), team: `${id} U`, ready: false, autopilot: false, tracker: false });
@@ -37,4 +37,18 @@ it("waits for a finished week, and keeps scores between 0 and 100", () => {
   expect(power([])).toBeNull();
   const p = power([g(1, ["a", 99], ["cpu", 0, 1]), g(1, ["b", 0], ["cpu", 99])])!;
   expect(p.rows.map((r) => [r.score, r.moved])).toEqual([[100, null], [2, null]]);
+});
+
+it("tells the season week by week", () => {
+  const games = [
+    g(1, ["a", 30], ["cpu", 0]), g(1, ["b", 10], ["cpu", 3]), g(2, ["a", 0], ["b", 40]), g(2, ["c", 0], ["cpu", 30]),
+    g(3, ["a", 70], ["cpu", 0], { current: true }),
+  ];
+  const story = (list: SeasonGame[]) => seasonStory(["a", "b", "c"].map(m), { season: 2038, standings: [], seasons: [{ season: 2038, games: list }] } as LeagueData);
+  expect(story(games)).toEqual({
+    weeks: ["Week 1", "Week 2"],
+    lines: [{ id: "b", name: "B", places: [2, 1] }, { id: "a", name: "A", places: [1, 2] }, { id: "c", name: "C", places: [null, 3] }],
+    moments: ["Most weeks at No. 1: B and A, 1", "Biggest climb: B, 2nd to 1st after Week 2", "Biggest fall: A, 1st to 2nd after Week 2"],
+  });
+  expect(story(games.slice(0, 2))).toBeNull();
 });

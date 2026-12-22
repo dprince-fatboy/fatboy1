@@ -181,6 +181,13 @@ export function toLeagueData(d: ApiData, standings: ApiStanding[], past: LeagueD
       memberId: teams.get(s.team_key)!, conference: s.conference, record: s.record, confRecord: s.conference_record,
       wins: s.wins, losses: s.losses, rank: s.rank,
     })),
+    teams: standings.map((s) => {
+      const [confWins = 0, confLosses = 0] = s.conference_record.split("-").map((x) => Number(x) || 0);
+      return {
+        team: s.name, memberId: teams.get(s.team_key) ?? null, conference: s.conference, rank: s.rank >= 1 && s.rank <= 25 ? s.rank : 0,
+        wins: s.wins, losses: s.losses, confWins, confLosses,
+      };
+    }),
     seasons: [{ season, games: current }, ...past],
     missing,
   };

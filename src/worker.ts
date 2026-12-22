@@ -227,7 +227,7 @@ export class League extends DurableObject<Env> {
   }
 
   private leagueData(rec: LeagueRecord): Promise<LeagueData | undefined> {
-    return this.perUpdate("league-v3", rec.snapshot.syncedAt, () => this.askLeagueData());
+    return this.perUpdate("league-v4", rec.snapshot.syncedAt, () => this.askLeagueData());
   }
 
   async info(): Promise<Page<LeagueInfo>> {

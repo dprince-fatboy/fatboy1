@@ -1,10 +1,13 @@
 // The League tab: standings, next week, head-to-head and each user's season.
-import { powerRankings, type PowerInfo } from "./power.ts";
+import { playoffPicture, type PlayoffInfo, type TeamRow } from "./playoff.ts";
+import { powerRankings, seasonStory, type PowerInfo, type StoryInfo } from "./power.ts";
 import { buildWaits, type WaitInfo, type WaitLog } from "./waits.ts";
 import type { LeagueRecord, Member, Side } from "./types.ts";
 
 export interface LeagueData {
   standings: { memberId: string; conference: string; record: string; confRecord: string; wins: number; losses: number; rank: number }[];
+  /** Every school, for the playoff picture. */
+  teams?: TeamRow[];
   /** The season being played. */
   season: number;
   /** Every game with a user in it, for each season we have. */
@@ -52,6 +55,10 @@ export interface LeagueInfo {
   /** null when next week's schedule isn't known. */
   next: { label: string; games: { away: string; home: string; users: boolean }[]; byes: string[] } | null;
   standings: Standing[];
+  /** "early" and "over" when there is nothing to project. */
+  playoff: PlayoffInfo | "early" | "over";
+  /** null until two weeks have finished. */
+  story: StoryInfo | null;
   /** null until a week has finished. */
   power: PowerInfo | null;
   /** null until the first update has been noted. */
@@ -90,6 +97,9 @@ export function buildInfo(rec: LeagueRecord, data: LeagueData, log?: WaitLog): L
         record: s.record, confRecord: s.confRecord, conference: s.conference,
         rank: s.rank >= 1 && s.rank <= 25 ? s.rank : null,
       })),
+    // Once the bowls start, the field is set and rankings no longer decide it.
+    playoff: /^week \d+$|conf|^pre/i.test(rec.snapshot.week.label) ? (playoffPicture(members, data.teams ?? []) ?? "early") : "over",
+    story: seasonStory(members, data),
     power: powerRankings(members, data),
     waits: buildWaits(members, log),
     rivalries: rivalries(data, user),

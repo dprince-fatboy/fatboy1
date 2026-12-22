@@ -87,7 +87,7 @@ export function nextDemoSnapshot(rec: LeagueRecord, now: number): Snapshot {
   };
 }
 
-const cpuRanks: Record<string, number> = { Clemson: 6, Iowa: 14, Florida: 21 };
+const cpuRanks: Record<string, number> = { Clemson: 1 };
 const ranked = (s: Game["home"]) => (cpuRanks[s.team] ? { ...s, rank: cpuRanks[s.team] } : s);
 
 /** Who finished last in each week so far. */
@@ -112,17 +112,31 @@ export function demoLeagueData(rec: LeagueRecord): LeagueData {
   const seasonOf = (season: number) => ({ season, games: Array.from({ length: Math.max(12, now) }, (_, i) => weekOf(i + 1, season)).flat() });
   const seasons = [2027, 2026, 2025].map(seasonOf);
   const conferences = ["SEC", "Big Ten", "ACC", "Big Ten", "Big 12", "SEC", "Big Ten", "SEC"];
-  return {
-    season: 2027,
-    seasons,
-    standings: people.map((_, i) => {
-      const mine = seasons[0].games.filter((g) => g.played && (g.home.memberId === id(i) || g.away.memberId === id(i)));
-      const wins = mine.filter((g) => (g.home.memberId === id(i)) === g.home.score > g.away.score).length;
-      const losses = mine.length - wins;
-      const confWins = Math.floor(wins / 2), confLosses = Math.floor(losses / 2);
-      return { memberId: id(i), conference: conferences[i], wins, losses, record: `${wins}-${losses}`, confRecord: `${confWins}-${confLosses}`, rank: losses > 2 ? 0 : 2 + losses * 6 + i };
-    }),
-  };
+  const standings = people.map((_, i) => {
+    const mine = seasons[0].games.filter((g) => g.played && (g.home.memberId === id(i) || g.away.memberId === id(i)));
+    const wins = mine.filter((g) => (g.home.memberId === id(i)) === g.home.score > g.away.score).length;
+    const losses = mine.length - wins;
+    const confWins = Math.floor(wins / 2), confLosses = Math.floor(losses / 2);
+    return { memberId: id(i), conference: conferences[i], wins, losses, record: `${wins}-${losses}`, confRecord: `${confWins}-${confLosses}`, rank: losses > 2 ? 0 : 2 + losses * 8 + i };
+  });
+  // Computer teams take whichever rankings the users don't have.
+  const taken = new Set(standings.map((x) => x.rank));
+  const free = Array.from({ length: 25 }, (_, i) => i + 1).filter((n) => !taken.has(n));
+  const others = [
+    "Clemson, ACC", "Georgia, SEC", "Notre Dame, Independent", "Alabama, SEC", "Michigan, Big Ten", "BYU, Big 12", "Boise State, Mountain West",
+    "Oklahoma, SEC", "USC, Big Ten", "SMU, ACC", "Texas Tech, Big 12", "Tulane, American", "Ole Miss, SEC", "Indiana, Big Ten", "Louisville, ACC",
+    "Arizona State, Big 12", "Missouri, SEC", "Illinois, Big Ten", "Memphis, American", "Iowa State, Big 12", "Virginia, ACC", "Nebraska, Big Ten",
+    "Kansas, Big 12", "Auburn, SEC", "Army, American",
+  ];
+  const rows = others.map((x, i) => {
+    const [team, conference] = x.split(", "), losses = Math.min(Math.floor((free[i] ?? 26) / 7), now - 1);
+    return { team, conference, memberId: null, rank: free[i] ?? 0, wins: now - 1 - losses, losses, confWins: Math.max(0, 2 - losses), confLosses: Math.min(2, losses) };
+  });
+  const mine = standings.map((x) => {
+    const [confWins, confLosses] = x.confRecord.split("-").map(Number);
+    return { team: people[Number(x.memberId.slice(1)) - 1][1], conference: x.conference, memberId: x.memberId, rank: x.rank, wins: x.wins, losses: x.losses, confWins, confLosses };
+  });
+  return { season: 2027, seasons, standings, teams: [...mine, ...rows] };
 }
 
 /** Made-up recruits. The same ones every time, so the page doesn't jump around. */

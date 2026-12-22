@@ -7,6 +7,7 @@
   --soft: light-dark(#6a5548, #cbb3a5); --line: light-dark(#e4d9d2, #45301f);
   --flag: light-dark(#ffcb1f, #f2bd12); --sky: light-dark(#a9d8f5, #7dbde3);
   --turf: light-dark(#2c7a3f, #3c9553); --rest: light-dark(#e8e0db, #3a271b);
+  --follow: light-dark(#6b3219, #f2bd12); --quiet: light-dark(#cbbbb0, #6d5240);
   --display: "Sofia Sans Extra Condensed Variable", "Arial Narrow", Impact, sans-serif;
   --body: "Sofia Sans Variable", system-ui, sans-serif;
 }
@@ -80,6 +81,21 @@ button.box { background: transparent; border: 0; padding: 4px 0; min-height: 44p
 #dialog details { margin: 0; border-bottom: 1px solid var(--line); }
 #dialog #dialog-body > button { margin-top: 16px; }
 .series { font: 700 26px/1 var(--display); white-space: nowrap; }
+.story svg { display: block; width: 100%; max-width: 480px; }
+.story text { font: 600 17px var(--display); fill: var(--soft); }
+.story .axis { font-weight: 500; font-size: 15px; }
+.story polyline { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.story .path { stroke: var(--quiet); stroke-width: 2; }
+.story .hit { stroke: transparent; fill: transparent; stroke-width: 18; }
+.story polyline.hit { fill: none; }
+.story circle { fill: var(--quiet); stroke: var(--bg); stroke-width: 2; }
+.story g { cursor: pointer; }
+.story g:focus { outline: none; }
+.story g:focus-visible text { text-decoration: underline; }
+.story g.on .path { stroke: var(--follow); stroke-width: 4; }
+.story g.on circle { fill: var(--follow); r: 7px; }
+.story g.on text { fill: var(--ink); font-weight: 800; }
+.story p { color: var(--soft); font-size: 15px; margin-block: 8px; }
 .page details { margin: 0; border-bottom: 1px solid var(--line); }
 .page summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .page details p { font-size: 15px; padding-bottom: 8px; }
