@@ -5,6 +5,7 @@ import type { LeagueInfo } from "../src/core/info.ts";
 import type { StoryInfo } from "../src/core/power.ts";
 import type { PlayersInfo } from "../src/core/players.ts";
 import type { RecruitingInfo } from "../src/core/recruiting.ts";
+import { mountNews } from "./news.ts";
 import { mountPhone, type PhoneBackend } from "./phone.ts";
 import type { Action, Row, Status, View } from "../src/core/types.ts";
 
@@ -707,6 +708,7 @@ export function mountApp(backend: Backend) {
     }
     if ($("notice").textContent?.startsWith("Can't")) notice("");
   }
+  if (backend.phone) mountNews($("news"), backend.phone.base, ago);
   setInterval(refresh, 60_000);
   document.addEventListener("visibilitychange", refresh);
   void refresh();

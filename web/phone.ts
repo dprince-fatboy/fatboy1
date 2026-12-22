@@ -121,6 +121,8 @@ export function mountPhone(box: HTMLElement, backend: PhoneBackend, me: () => Ro
   async function check() {
     if (!works) return draw();
     const reg = await navigator.serviceWorker.getRegistration(backend.base);
+    // Picks up a newer version of the background script straight away.
+    void reg?.update().catch(() => {});
     sub = (reg && new URL(reg.scope).pathname === backend.base && (await reg.pushManager.getSubscription())) || null;
     if (sub && Notification.permission === "granted") phone = (await backend.send({ type: "check", endpoint: sub.endpoint })).phone;
   }

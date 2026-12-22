@@ -122,3 +122,10 @@ dialog h2 { font: 800 30px/1 var(--display); margin-bottom: 14px; }
 .choice { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 .choice input { width: 22px; height: 22px; min-height: 0; accent-color: var(--leather); flex: none; }
 #phone .line { margin-top: 12px; }
+#news { position: sticky; top: 0; z-index: 2; max-height: 60vh; overflow-y: auto; background: var(--flag); color: #23130b; padding-top: env(safe-area-inset-top); }
+.news { display: flex; align-items: flex-start; gap: 8px; max-width: 720px; margin: 0 auto; padding: 10px 4px 10px 16px; border-bottom: 1px solid #23130b33; }
+.news div { flex: 1; }
+.news p { white-space: pre-line; overflow-wrap: anywhere; }
+.news small { font-size: 14px; }
+#news button { background: transparent; border: 0; color: inherit; min-width: 48px; }
+#news .all { display: block; margin: 0 auto; text-decoration: underline; text-underline-offset: 4px; }
