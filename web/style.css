@@ -58,6 +58,7 @@ summary { cursor: pointer; font-weight: 600; min-height: 44px; padding-block: 10
 #tabs button:focus-visible { outline-offset: -4px; }
 .page h2 { font: 800 28px/1 var(--display); margin: 32px 0 8px; }
 .page h2:first-child { margin-top: 0; }
+#history-page { margin-top: 32px; }
 .page > p { color: var(--soft); font-size: 15px; margin-bottom: 8px; }
 .users { background: var(--flag); color: #23130b; font-weight: 700; border-radius: 4px; }
 li.plain { display: block; min-height: 0; }
@@ -74,7 +75,7 @@ button.name { background: transparent; border: 0; color: var(--ink); padding: 4p
 .race.users small { color: inherit; }
 .bad { border-left: 4px solid var(--flag); }
 button.box { background: transparent; border: 0; padding: 4px 0; min-height: 44px; color: var(--ink); text-decoration: underline; text-underline-offset: 4px; white-space: nowrap; }
-#dialog h3 { font: 700 22px/1 var(--display); margin: 20px 0 4px; }
+.page h3, #dialog h3 { font: 700 22px/1 var(--display); margin: 20px 0 4px; }
 #dialog summary { font-weight: 700; }
 #dialog details { margin: 0; border-bottom: 1px solid var(--line); }
 #dialog #dialog-body > button { margin-top: 16px; }

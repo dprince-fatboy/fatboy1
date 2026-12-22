@@ -1,5 +1,6 @@
 // The real page: talks to the server that sent it.
 import type { BoxScore } from "../src/core/box.ts";
+import type { HistoryInfo } from "../src/core/history.ts";
 import type { LeagueInfo } from "../src/core/info.ts";
 import type { PlayersInfo } from "../src/core/players.ts";
 import type { RecruitingInfo } from "../src/core/recruiting.ts";
@@ -23,6 +24,7 @@ async function call<T = View>(path: string, init?: RequestInit): Promise<T> {
 const backend: Backend = {
   load: () => call("view"),
   info: () => call<LeagueInfo>("info"),
+  history: () => call<HistoryInfo>("history"),
   box: (id) => call<BoxScore>(`box?id=${encodeURIComponent(id)}`),
   players: () => call<PlayersInfo>("players"),
   recruiting: () => call<RecruitingInfo>("recruiting"),

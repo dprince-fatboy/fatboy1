@@ -1,5 +1,6 @@
 // The made-up league with no server: everything happens in this browser.
-import { demoBox, demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "../src/core/demo.ts";
+import { demoBox, demoHistory, demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "../src/core/demo.ts";
+import { buildHistory } from "../src/core/history.ts";
 import { buildInfo } from "../src/core/info.ts";
 import { buildPlayers } from "../src/core/players.ts";
 import { buildRecruiting } from "../src/core/recruiting.ts";
@@ -19,6 +20,7 @@ const view = async () => buildView(rec, role, Date.now());
 
 mountApp({
   load: view,
+  history: async () => buildHistory(rec, demoHistory(), role),
   box: async (id) => {
     const box = demoBox(rec, id);
     if (!box) throw new Error("No box score for this game.");

@@ -1,5 +1,6 @@
 import { reminderText } from "../src/core/league.ts";
 import type { BoxScore } from "../src/core/box.ts";
+import type { HistoryInfo } from "../src/core/history.ts";
 import type { LeagueInfo } from "../src/core/info.ts";
 import type { PlayersInfo } from "../src/core/players.ts";
 import type { RecruitingInfo } from "../src/core/recruiting.ts";
@@ -14,6 +15,8 @@ export interface Backend {
   info(): Promise<LeagueInfo>;
   /** Everything on the Recruiting tab. */
   recruiting(): Promise<RecruitingInfo>;
+  /** Champions and award winners, shown on the League tab. */
+  history(): Promise<HistoryInfo>;
   /** One game's box score. */
   box(id: string): Promise<BoxScore>;
   /** Everything on the Stats tab. */
@@ -234,10 +237,16 @@ export function mountApp(backend: Backend) {
       $(`tab-${t}`).setAttribute("aria-pressed", String(t === tab));
       $(`${t}-page`).hidden = t !== tab;
     }
+    $("history-page").hidden = tab !== "league";
     $("bar").hidden = tab !== "week";
     loadTab();
   }
-  const loadTab = () => { if (tab !== "week") void tabs[tab](); };
+  // Below the League tab, but loaded apart so trouble with one can't hide the other.
+  const loadHistory = loader($("history-page"), () => backend.history(), drawHistory);
+  const loadTab = () => {
+    if (tab !== "week") void tabs[tab]();
+    if (tab === "league") void loadHistory();
+  };
   for (const t of ["week", "league", "recruiting", "players"] as const) $(`tab-${t}`).onclick = () => showTab(t);
 
   function loader<T>(page: HTMLElement, load: () => Promise<T>, drawIt: (data: T) => HTMLElement[]) {
@@ -255,6 +264,42 @@ export function mountApp(backend: Backend) {
         if (!last) page.replaceChildren(el("p", e instanceof Error ? e.message : "Can't load this right now. Try again soon."));
       }
     };
+  }
+
+  function drawHistory(info: HistoryInfo): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    if (info.trophies.length) {
+      out.push(el("h2", "Trophy case"), el("p", "Titles, and awards won by their players and coaches."));
+      const table = el("table"), head = el("tr");
+      head.append(el("th", "User"), ...["National", "Conf.", "Awards"].map((t) => el("th", t, { className: "num" })));
+      table.append(head);
+      for (const t of info.trophies) {
+        const tr = el("tr"), who = el("td");
+        who.append(el("strong", t.name));
+        tr.append(who, ...[t.national, t.conference, t.awards].map((n) => el("td", String(n), { className: "num" })));
+        table.append(tr);
+      }
+      out.push(table);
+    }
+    out.push(el("h2", "League history"));
+    if (info.seasons.length) out.push(el("p", "Tap a season to see its champions and award winners."));
+    else out.push(el("p", "Champions and award winners will show once a season is finished."));
+    for (const s of info.seasons) {
+      const d = el("details"), summary = el("summary"), lead = el("span", String(s.season), { className: "lead" });
+      lead.append(el("small", s.champion ? `Champion: ${s.champion}` : "No champion yet"));
+      summary.append(lead);
+      d.append(summary);
+      for (const [title, lines] of [["National championship", s.national], ["Conference champions", s.conference], ["Awards", s.awards]] as const) {
+        if (!lines.length) continue;
+        const ul = el("ul");
+        // The word joiner keeps a score such as 34-31 on one line.
+        for (const l of lines) ul.append(el("li", l.text.replace(/(\d-)(?=\d)/g, "$1\u2060"), { className: l.user ? "plain users" : "plain" }));
+        d.append(el("h3", title), ul);
+      }
+      out.push(d);
+    }
+    if (info.note) out.push(el("p", `Only you can see this. ${info.note}`));
+    return out;
   }
 
   function drawRecruiting(info: RecruitingInfo): HTMLElement[] {

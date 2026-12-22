@@ -2,6 +2,7 @@
 import type { Game, LeagueRecord, Member, Snapshot, Week } from "./types.ts";
 
 import { readBox, type BoxScore, type RawBox } from "./box.ts";
+import type { HistoryData, HistoryItem } from "./history.ts";
 import type { LeagueData, SeasonGame } from "./info.ts";
 import { BOARDS, type PlayersData } from "./players.ts";
 import type { Commit, NewsItem, RecruitingData } from "./recruiting.ts";
@@ -216,4 +217,23 @@ export function demoBox(rec: LeagueRecord, box: string): BoxScore | null {
   const away = side(g.away, 0), home = side(g.home, 1);
   const user = (s: Game["home"]) => rec.snapshot.members.find((m) => m.id === s.memberId)?.name ?? null;
   return readBox({ Away: away.raw, Home: home.raw, Positions, Players: [...away.players(home.picks), ...home.players(away.picks)] }, { away: user(g.away), home: user(g.home) });
+}
+
+/** Two made-up finished seasons. */
+export function demoHistory(): HistoryData {
+  const t = (name: string) => ({ name, user: people.find(([, team]) => team === name)?.[0] ?? null });
+  const game = (kind: "national" | "conference", season: number, title: string, team: string, opponent: string, score: string): HistoryItem =>
+    ({ kind, season, title, team: t(team), winner: null, opponent: t(opponent), score });
+  const award = (season: number, title: string, winner: string, team: string): HistoryItem =>
+    ({ kind: "award", season, title, team: t(team), winner, opponent: null, score: null });
+  return { items: [
+    game("national", 2026, "", "Ohio State", "Texas", "34-31"),
+    game("conference", 2026, "SEC", "Texas", "Georgia", "28-17"), game("conference", 2026, "Big Ten", "Ohio State", "Oregon", "38-35"),
+    game("conference", 2026, "ACC", "Clemson", "Miami", "24-20"), game("conference", 2026, "Big 12", "Utah", "Baylor", "41-13"),
+    award(2026, "Heisman Trophy", "Quincy Sloan, QB", "Ohio State"), award(2026, "Doak Walker Award", "Colt Mabry, HB", "Georgia"), award(2026, "Biletnikoff Award", "Beau Kirby, WR", "LSU"),
+    game("national", 2025, "", "Georgia", "Ohio State", "27-23"),
+    game("conference", 2025, "SEC", "Georgia", "LSU", "31-10"), game("conference", 2025, "Big Ten", "Ohio State", "Penn State", "20-16"),
+    game("conference", 2025, "ACC", "Miami", "Duke", "45-21"), game("conference", 2025, "Big 12", "Utah", "Kansas State", "30-27"),
+    award(2025, "Heisman Trophy", "Colt Mabry, HB", "Georgia"), award(2025, "Davey O'Brien Award", "Jamal Harden, QB", "Texas"),
+  ] };
 }

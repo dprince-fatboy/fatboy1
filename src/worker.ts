@@ -1,14 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 import { DynastyClient } from "cfb27-dynasty";
 import page from "../dist/app.html";
-import { demoBox, demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
+import { demoBox, demoHistory, demoLeagueData, demoPlayers, demoRecruiting, demoSnapshot, nextDemoSnapshot } from "./core/demo.ts";
 import type { BoxScore } from "./core/box.ts";
+import { buildHistory, type HistoryInfo } from "./core/history.ts";
 import { buildInfo, type LeagueData, type LeagueInfo } from "./core/info.ts";
 import { buildPlayers, type PlayersInfo } from "./core/players.ts";
 import { buildRecruiting, type RecruitingInfo } from "./core/recruiting.ts";
 import { ActionError, act, buildView, ingest, newRecord } from "./core/league.ts";
 import type { Action, LeagueRecord, Role, View } from "./core/types.ts";
-import { fetchBox, fetchLeague, fetchPlayers, fetchRecruiting, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
+import { fetchBox, fetchHistory, fetchLeague, fetchPlayers, fetchRecruiting, toLeagueData, toPlayers, toRecruiting, toSeason, toSnapshot } from "./dynasty-api.ts";
 
 interface Env {
   LEAGUE: DurableObjectNamespace<League>;
@@ -174,6 +175,19 @@ export class League extends DurableObject<Env> {
     return { page: buildPlayers(s.rec, data, role) };
   }
 
+  async history(role: Role): Promise<Page<HistoryInfo>> {
+    const s = await this.saved();
+    if (!s) return { error: NOT_CONNECTED };
+    if (s.source === "demo") return { page: buildHistory(s.rec, demoHistory(), role) };
+    const data = await this.perUpdate("history", s.rec.snapshot.syncedAt, async () => {
+      const found = await fetchHistory(this.api());
+      return { data: found, complete: !!found };
+    });
+    if (data === undefined) return this.unavailable("history", "League history isn't", role);
+    if (!data) return { error: "Dynasty API hasn't collected league history yet. It does that weekly, so check again after the next advance." };
+    return { page: buildHistory(s.rec, data, role) };
+  }
+
   async box(id: string, role: Role): Promise<Page<BoxScore>> {
     const s = await this.saved();
     if (!s) return { error: NOT_CONNECTED };
@@ -280,7 +294,7 @@ export default {
       const result = (await league.view(role)) as Result;
       return "error" in result ? json(result, 503) : json(result.view);
     }
-    if ((path === "info" || path === "recruiting" || path === "players") && req.method === "GET") {
+    if ((path === "info" || path === "recruiting" || path === "players" || path === "history") && req.method === "GET") {
       const result = (await (path === "info" ? league.info() : league[path](role))) as Page<unknown>;
       return "error" in result ? json(result, 503) : json(result.page);
     }

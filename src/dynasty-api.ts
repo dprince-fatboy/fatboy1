@@ -2,9 +2,10 @@
 // Several fields are documented only as "string", so anything unrecognised is
 // an error or a logged warning rather than a guess shown as fact.
 import {
-  DynastyApiError, DynastyClient, NotFoundError, type Game as ApiGame, type HeismanRank, type League as ApiLeague, type Member as ApiMember, type Period, type PlayerStat, type Recruit, type RecruitEvent, type RecruitingClass, type Standing as ApiStanding,
+  DynastyApiError, DynastyClient, NotFoundError, type Game as ApiGame, type HeismanRank, type HistoryEntry, type League as ApiLeague, type Member as ApiMember, type Period, type PlayerStat, type Recruit, type RecruitEvent, type RecruitingClass, type Standing as ApiStanding,
 } from "cfb27-dynasty";
 import { readBox, type BoxScore } from "./core/box.ts";
+import type { HistoryData, HistoryItem } from "./core/history.ts";
 import type { LeagueData, SeasonGame } from "./core/info.ts";
 import { BOARDS, type Board, type PlayersData } from "./core/players.ts";
 import { schoolKey, type Commit, type NewsItem, type RecruitingData } from "./core/recruiting.ts";
@@ -327,4 +328,31 @@ export async function fetchBox(client: DynastyClient, id: string, members: { id:
   if (!game?.box_score) return null;
   const user = (userId: number) => members.find((m) => m.id === String(userId))?.name ?? null;
   return readBox(game.box_score, { away: user(game.away.user_id), home: user(game.home.user_id) });
+}
+
+/** null until Dynasty API has collected it. */
+export async function fetchHistory(client: DynastyClient): Promise<HistoryData | null> {
+  const found = await ifCollected("history", client.listLeagueHistory({}, { timeoutMs: 20_000 }));
+  return found && toHistory(found.data ?? []);
+}
+
+const HISTORY_KINDS: Record<string, HistoryItem["kind"]> = {
+  national_championship: "national", conference_championship: "conference", award: "award",
+};
+
+export function toHistory(entries: HistoryEntry[]): HistoryData {
+  // The game lists real college football history before the dynasty's first
+  // season; those rows never carry records, users or opponents.
+  const ours = entries.filter((e) => e.team.record || e.team.user || e.opponent).map((e) => e.season);
+  const first = Math.min(...ours);
+  const team = (t: HistoryEntry["team"]) => ({ name: t.name, user: t.user || null });
+  const items = entries.filter((e) => e.season >= first && HISTORY_KINDS[e.kind]).map((e): HistoryItem => {
+    const kind = HISTORY_KINDS[e.kind];
+    return {
+      kind, season: e.season, title: kind === "conference" ? e.conference || e.title : e.title, team: team(e.team),
+      winner: kind === "award" ? [e.name, e.position].filter(Boolean).join(", ") || null : null,
+      opponent: e.opponent ? team(e.opponent) : null, score: kind === "award" ? null : (e.result || null),
+    };
+  });
+  return items.length || !entries.length ? { items } : { items, onlyOlder: new Set(entries.map((e) => e.season)).size };
 }
