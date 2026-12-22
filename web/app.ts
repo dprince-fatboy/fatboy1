@@ -25,6 +25,8 @@ export interface Backend {
   /** Everything on the Stats tab. */
   players(): Promise<PlayersInfo>;
   act(action: Action | DemoAction): Promise<View>;
+  /** Sends a message to every phone and Discord, and says how it went. */
+  announce?(text: string): Promise<string>;
   /** Notifications on this phone; absent for a made-up league. */
   phone?: PhoneBackend;
   /** Extra buttons to show for a made-up league. */
@@ -707,6 +709,29 @@ export function mountApp(backend: Backend) {
       return;
     }
     if ($("notice").textContent?.startsWith("Can't")) notice("");
+  }
+  if (backend.announce) {
+    const box = $<HTMLTextAreaElement>("announce-text"), said = $("announce-said");
+    const say = (text: string) => { said.textContent = text; said.hidden = !text; };
+    $("announce").hidden = false;
+    $<HTMLFormElement>("announce").onsubmit = (e) => {
+      e.preventDefault();
+      const text = box.value.trim();
+      if (!text) return say("Type a message first.");
+      say("");
+      const go = el("button", "Send it", { type: "button" });
+      go.onclick = async () => {
+        go.disabled = true;
+        dialog.close();
+        say("Sending.");
+        try {
+          say(await backend.announce!(text));
+          // Unless they've already started on the next one.
+          if (box.value.trim() === text) box.value = "";
+        } catch (err) { say(err instanceof Error ? err.message : "That didn't work. Try again."); }
+      };
+      openDialog("Send this to everyone?", [el("p", text, { className: "quote" }), el("p", "It can't be taken back from phones."), go]);
+    };
   }
   if (backend.phone) mountNews($("news"), backend.phone.base, ago);
   setInterval(refresh, 60_000);

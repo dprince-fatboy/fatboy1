@@ -59,6 +59,7 @@ whether posts are going through. To stop them, delete the webhook or the secret.
 
 Nothing to set up. Each person turns them on under **Notifications** on the
 **This week** tab. iPhones need the page added to the home screen first.
+The commissioner page can send an announcement to every phone and Discord.
 Changing a leaked code also turns off notifications for phones that used it.
 
 ## Part 3: check it before paying

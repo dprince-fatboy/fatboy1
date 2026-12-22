@@ -58,6 +58,7 @@ interface Phone {
 }
 type PhoneAnswer = { phone: { memberId: string; wants: AlertKind[] } | null } | { error: string };
 const MAX_PHONES = 200;
+const MAX_ANNOUNCEMENT = 500;
 const fingerprint = async (s: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -209,13 +210,38 @@ export class League extends DurableObject<Env> {
     // Saved first: a missed notification is better than the same one every five minutes.
     if (JSON.stringify(plan.state) !== JSON.stringify(state)) await this.ctx.storage.put("alerts", plan.state);
     if (!plan.alerts.length) return;
-    const links = await Promise.all([this.env.LEAGUE_CODE, this.env.COMMISH_CODE].map((c) => fingerprint(c)));
-    const phones = await this.ctx.storage.list<Phone>({ prefix: "phone:" });
-    await Promise.all([...phones].map(async ([key, phone]) => {
-      if (!links.includes(phone.link)) return void (await this.ctx.storage.delete(key));
+    await Promise.all((await this.phones()).map(async ([key, phone]) => {
       for (const a of plan.alerts)
         if (a.memberId === phone.memberId && phone.wants.includes(a.kind)) await this.push(key, phone, a);
     }));
+  }
+
+  /** Every phone with notifications on, dropping any that signed up with a link that has since changed. */
+  private async phones(): Promise<[string, Phone][]> {
+    const links = await Promise.all([this.env.LEAGUE_CODE, this.env.COMMISH_CODE].map((c) => fingerprint(c)));
+    const all = [...(await this.ctx.storage.list<Phone>({ prefix: "phone:" }))];
+    await Promise.all(all.filter(([, p]) => !links.includes(p.link)).map(([key]) => this.ctx.storage.delete(key)));
+    return all.filter(([, p]) => links.includes(p.link));
+  }
+
+  /** The commissioner's own words, to every phone and Discord. */
+  async announce(message: unknown, role: Role): Promise<{ said: string } | { error: string }> {
+    if (role !== "commissioner") return { error: "Only the commissioner link can do that." };
+    const text = typeof message === "string" ? message.trim() : "";
+    if (!text || text.length > MAX_ANNOUNCEMENT) return { error: `Write a message of up to ${MAX_ANNOUNCEMENT} characters.` };
+    const s = await this.saved();
+    if (!s || s.source !== "api") return { error: "Announcements start once a real league is connected." };
+    const url = this.webhook(), title = "From the commissioner", tag = `announce:${Date.now()}`;
+    const [chat, sent] = await Promise.all([
+      url ? this.send(url, `**${title}**\n${text}`) : null,
+      this.phones().then((all) => Promise.all(all.map(([key, phone]) => this.push(key, phone, { title, body: text, kind: "announce", tag })))),
+    ]);
+    const live = sent.filter((x) => x !== "gone"), got = live.filter((x) => x === "ok").length;
+    const phones = !live.length ? "No phones have notifications on"
+      : got === live.length ? `Sent to ${got} ${got === 1 ? "phone" : "phones"}` : `Sent to ${got} of ${live.length} phones`;
+    const where = !url ? "Discord posts are off" : chat ? `Discord didn't get it: ${chat}` : "Posted in Discord";
+    if (!got && (!url || chat)) return { error: `Nobody got that. ${phones}. ${where}${where.endsWith(".") ? "" : "."}` };
+    return { said: `${phones}. ${where}${where.endsWith(".") ? "" : "."}` };
   }
 
   private async push(key: string, phone: Phone, { title, body, kind, tag }: Omit<Alert, "memberId" | "kind"> & { kind: string }): Promise<Sent> {
@@ -506,6 +532,12 @@ export default {
 
     const league = env.LEAGUE.get(env.LEAGUE.idFromName("league"));
     if (path === "push-key" && req.method === "GET") return json({ key: await league.pushKey() });
+    if (path === "announce" && req.method === "POST") {
+      if (!req.headers.get("content-type")?.startsWith("application/json")) return json({ error: "Expected JSON." }, 415);
+      const body = (await req.json().catch(() => null)) as { text?: unknown } | null;
+      const result = await league.announce(body?.text, role);
+      return json(result, "error" in result ? 409 : 200);
+    }
     if (path === "phone" && req.method === "POST") {
       if (!req.headers.get("content-type")?.startsWith("application/json")) return json({ error: "Expected JSON." }, 415);
       const result = (await league.phone(await req.json().catch(() => null), code, new URL(req.url).origin)) as PhoneAnswer;
