@@ -32,11 +32,14 @@ export interface RecruitingData {
   commits: Record<string, Commit[]>;
   /** Newest first. Schools are plain names. */
   news: NewsItem[];
+  /** Dynasty API hasn't collected class rankings yet. */
+  waiting?: boolean;
 }
 
 export interface RecruitingInfo {
   classes: (Omit<RecruitingData["classes"][number], "memberId"> & { id: string; name: string; commits: Commit[] })[];
   news: { when: string; text: string; bad: boolean }[];
+  waiting: boolean;
 }
 
 const NEWS_LIMIT = 40;
@@ -52,6 +55,7 @@ export function buildRecruiting(rec: LeagueRecord, data: RecruitingData): Recrui
   const ours = (school: string | null) => school !== null && owner.has(schoolKey(school));
 
   return {
+    waiting: !!data.waiting,
     classes: data.classes
       .filter((c) => byId.has(c.memberId))
       // Unranked classes come through as 0 and belong at the bottom.

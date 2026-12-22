@@ -1,7 +1,7 @@
 // Reads the real league from Dynasty API and turns it into a Snapshot.
 // Several fields are documented only as "string", so anything unrecognised is
 // an error or a logged warning rather than a guess shown as fact.
-import { DynastyClient, type Game as ApiGame, type League as ApiLeague, type Member as ApiMember, type Period, type Recruit, type RecruitEvent, type RecruitingClass, type Standing as ApiStanding } from "cfb27-dynasty";
+import { DynastyApiError, NotFoundError, DynastyClient, type Game as ApiGame, type League as ApiLeague, type Member as ApiMember, type Period, type Recruit, type RecruitEvent, type RecruitingClass, type Standing as ApiStanding } from "cfb27-dynasty";
 import type { LeagueData, SeasonGame } from "./core/info.ts";
 import { schoolKey, type Commit, type NewsItem, type RecruitingData } from "./core/recruiting.ts";
 import type { Game, Snapshot, Week } from "./core/types.ts";
@@ -172,17 +172,29 @@ export interface ApiRecruiting {
   classes: RecruitingClass[];
   recruits: Recruit[];
   events: RecruitEvent[];
+  /** Lists Dynasty API hasn't collected yet; it does so weekly, apart from scores. */
+  notYet: ("classes" | "recruits" | "news")[];
 }
 
 export async function fetchRecruiting(client: DynastyClient): Promise<ApiRecruiting> {
   // National lists, so they get longer to arrive than the week screen's calls.
   const slow = { timeoutMs: 20_000 };
+  const notYet: ApiRecruiting["notYet"] = [];
+  const list = async <T>(name: ApiRecruiting["notYet"][number], call: Promise<{ data: T[] | null }>): Promise<T[]> => {
+    try {
+      return (await call).data ?? [];
+    } catch (e) {
+      // "Not found or not synced yet", so it's a wait and not a failure.
+      if (e instanceof NotFoundError) { notYet.push(name); return []; }
+      throw new Error(`${name}: ${e instanceof DynastyApiError ? `${e.status} ${e.code}` : e instanceof Error ? e.name : "unknown"}`);
+    }
+  };
   const [classes, recruits, events] = await Promise.all([
-    client.listRecruitingClasses({ type: "overall" }, slow),
-    client.listRecruits({ type: "overall", committed: true }, slow),
-    client.listRecruitCommits({ type: "overall" }, slow),
+    list("classes", client.listRecruitingClasses({ type: "overall" }, slow)),
+    list("recruits", client.listRecruits({ type: "overall", committed: true }, slow)),
+    list("news", client.listRecruitCommits({ type: "overall" }, slow)),
   ]);
-  return { classes: classes.data ?? [], recruits: recruits.data ?? [], events: events.data ?? [] };
+  return { classes, recruits, events, notYet };
 }
 
 /** Keeps only what involves the league's own schools; the national lists run to thousands. */
@@ -226,5 +238,5 @@ export function toRecruiting(d: ApiRecruiting, members: { id: string; team: stri
       name: e.name, position: e.position, stars: e.stars, rank: e.national_rank, transfer: e.transfer,
     }];
   });
-  return { classes: mine, commits, news: news.slice(0, 200) };
+  return { classes: mine, commits, news: news.slice(0, 200), waiting: d.notYet.includes("classes") };
 }

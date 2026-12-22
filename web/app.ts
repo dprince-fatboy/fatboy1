@@ -264,7 +264,7 @@ export function mountApp(backend: Backend) {
         table.append(tr);
       }
       out.push(table);
-    } else out.push(el("p", "Class rankings will show once recruiting starts."));
+    } else out.push(el("p", info.waiting ? "Dynasty API hasn't collected recruiting for this league yet. It does that weekly, so check again after the next advance." : "Class rankings will show once recruiting starts."));
 
     out.push(el("h2", "Latest news"));
     if (info.news.length) {

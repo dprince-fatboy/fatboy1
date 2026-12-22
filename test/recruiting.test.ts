@@ -18,7 +18,7 @@ const event = (kind: string, to: string | null, from?: string, over: Partial<Rec
   school: to === null ? null : { team_id: 1, name: to }, previous_school: from, transfer: false, ...over,
 });
 const build = (o: { classes?: RecruitingClass[]; recruits?: Recruit[]; events?: RecruitEvent[] }) =>
-  buildRecruiting(rec, toRecruiting({ classes: [], recruits: [], events: [], ...o }, rec.snapshot.members, keys));
+  buildRecruiting(rec, toRecruiting({ classes: [], recruits: [], events: [], notYet: [], ...o }, rec.snapshot.members, keys));
 
 it("ranks only the league's users, unranked last, without the tracker", () => {
   const info = build({ classes: [cls(10, "Texas", 0), cls(99, "Kent State", 1), cls(20, "Ohio State", 8), cls(55, "Georgia", 2)] });

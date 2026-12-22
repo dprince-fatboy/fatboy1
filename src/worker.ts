@@ -50,6 +50,8 @@ const ASK_EVERY_MS = 2 * 60_000;
 export class League extends DurableObject<Env> {
   private client?: DynastyClient;
   private asking?: Promise<string | null>;
+  /** Why each tab last failed, for the commissioner. */
+  private reasons = new Map<string, string>();
   /** Fetches under way, so people opening a tab together share one. */
   private fetching = new Map<string, Promise<unknown>>();
 
@@ -123,7 +125,9 @@ export class League extends DurableObject<Env> {
           if (complete) await this.ctx.storage.put(key, { syncedAt, data } satisfies Kept<T>);
           return data;
         } catch (e) {
-          console.error(`Dynasty API, ${key}:`, e instanceof Error ? e.message : e);
+          const reason = e instanceof Error ? e.message : String(e);
+          this.reasons.set(key, reason);
+          console.error(`Dynasty API, ${key}:`, reason);
           return undefined;
         }
       })().finally(() => this.fetching.delete(key));
@@ -141,7 +145,7 @@ export class League extends DurableObject<Env> {
     return { page: buildInfo(s.rec, data) };
   }
 
-  async recruiting(): Promise<Page<RecruitingInfo>> {
+  async recruiting(role: Role): Promise<Page<RecruitingInfo>> {
     const s = await this.saved();
     if (!s) return { error: NOT_CONNECTED };
     if (s.source === "demo") return { page: buildRecruiting(s.rec, demoRecruiting()) };
@@ -149,9 +153,12 @@ export class League extends DurableObject<Env> {
       const client = this.api();
       const [found, members] = await Promise.all([fetchRecruiting(client), client.listMembers()]);
       const keys = new Map(members.data.map((m) => [m.team_key, String(m.user_id)]));
-      return { data: toRecruiting(found, s.rec.snapshot.members, keys), complete: true };
+      return { data: toRecruiting(found, s.rec.snapshot.members, keys), complete: !found.notYet.length };
     });
-    if (!data) return { error: "Recruiting isn't available right now. Try again in a few minutes." };
+    if (!data) {
+      const why = role === "commissioner" ? ` Reason: ${this.reasons.get("recruiting")}` : "";
+      return { error: `Recruiting isn't available right now. Try again in a few minutes.${why}` };
+    }
     return { page: buildRecruiting(s.rec, data) };
   }
 
@@ -236,7 +243,7 @@ export default {
       return "error" in result ? json(result, 503) : json(result.view);
     }
     if ((path === "info" || path === "recruiting") && req.method === "GET") {
-      const result = (await (path === "info" ? league.info() : league.recruiting())) as Page<unknown>;
+      const result = (await (path === "info" ? league.info() : league.recruiting(role))) as Page<unknown>;
       return "error" in result ? json(result, 503) : json(result.page);
     }
     if (path === "act" && req.method === "POST") {
