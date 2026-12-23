@@ -44,14 +44,15 @@ again only if you change `SEND_AT`. Run **stop** to end the emails.
 
 ## What it costs
 
-It uses 6 searches a morning: 2 for the month and 2 for each day looked up. That
-is at most 186 a month, and SerpApi's free plan has 250 (as of December 2026).
-Running **start** again uses 6 more. If searches run out, the email says so. The next plan up is 1,000 searches
+Each morning uses 2 searches for Houston's month, 2 for each day looked up, and
+every other morning 2 more for Shreveport's month. That is about 218 a month, and
+SerpApi's free plan has 250 (as of December 2026). Running it by hand uses 6 to 8 more. If searches run out, the email says so. The next plan up is 1,000 searches
 for $25 a month.
 
 ## Limits
 
 - Fares come from Google Flights, not the whole web.
+- Shreveport's rough prices can be a day old.
 - Rough prices add the cheapest flight out to the cheapest flight home, even if the
   times don't work, so a real day trip can cost more.
 - On the two days looked up, only the cheapest flight out gets its flight home

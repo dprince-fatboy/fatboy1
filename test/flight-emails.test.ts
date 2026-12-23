@@ -40,19 +40,23 @@ const BACK: Record<string, Answer> = {
 
 type Mail = { to: string; subject: string; htmlBody: string; body: string };
 type Params = Record<string, string>;
-type Opts = { out?: Answer; http?: (p: Params, n: number) => [number, object] | null; props?: Record<string, string>; today?: string; prices?: (date: string) => number };
+type Opts = { out?: Answer; http?: (p: Params, n: number) => [number, object] | null; props?: Record<string, string>; today?: string; prices?: (date: string, p: Params) => number | null };
 /** Every day costs $100 each way, apart from these. Jan 12 is a Tuesday, so it must be ignored. */
 const usual = (date: string) => ({ "2027-01-09": 60, "2027-01-16": 70, "2027-01-11": 80, "2027-01-12": 5 })[date] ?? 100;
+const HOUSTON = "/m/03l2n";
+/** Like SerpApi's calendar, which takes one airport or city, not a list. */
+const oneplace = (id: string) => /^([A-Z]{3}|\/m\/\w+)$/.test(id);
 const isCalendar = (p: Params) => p.engine === "google_flights_calendar";
 function setup(opts: Opts = {}) {
   const mails: Mail[] = [], calls: Params[] = [], hours: number[] = [];
   const props: Record<string, string> = opts.props ?? { SERPAPI_KEY: "test-key", SEND_TO: "her@example.com" };
+  const clock = { today: opts.today ?? "2026-12-23" };
   let triggers = [{ getHandlerFunction: () => "checkFares" }, { getHandlerFunction: () => "somethingElse" }];
   const builder: any = { timeBased: () => builder, everyDays: () => builder, inTimezone: () => builder, nearMinute: () => builder, atHour: (h: number) => (hours.push(h), builder), create: () => {} };
   const ctx: any = {
     console: { log() {} },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null }) },
-    Utilities: { formatDate: (_d: Date, _z: string, f: string) => (f === "yyyy-MM-dd" ? opts.today ?? "2026-12-23" : "Wed 6:02 AM"), sleep() {} },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null, setProperty: (k: string, v: string) => { props[k] = v; } }) },
+    Utilities: { formatDate: (_d: Date, _z: string, f: string) => (f === "yyyy-MM-dd" ? clock.today : "Wed 6:02 AM"), sleep() {} },
     MailApp: { sendEmail: (m: Mail) => mails.push(m) },
     ScriptApp: { getProjectTriggers: () => triggers, deleteTrigger: (t: any) => { triggers = triggers.filter((x) => x !== t); }, newTrigger: () => builder },
     UrlFetchApp: { fetch: (url: string) => {
@@ -64,9 +68,12 @@ function setup(opts: Opts = {}) {
         const prices = [];
         for (let t = Date.parse(p.date_range_start!); t <= Date.parse(p.date_range_end!); t += 86400000) {
           const outbound_date = new Date(t).toISOString().slice(0, 10);
-          prices.push({ outbound_date, price: (opts.prices ?? usual)(outbound_date) });
+          const shreveport = [p.departure_id, p.arrival_id].includes("SHV");
+          const price = opts.prices ? opts.prices(outbound_date, p) : usual(outbound_date) + (shreveport ? 150 : 0);
+          if (price) prices.push({ outbound_date, price });
         }
-        body = { prices };
+        body = oneplace(p.departure_id!) && oneplace(p.arrival_id!) && prices.length ? { prices }
+          : { error: "Google Flights Calendar hasn't returned any results for this query." };
       } else {
         const answer = p.departure_token ? BACK[p.departure_token] ?? {} : opts.out ?? OUT;
         body = { search_metadata: { google_flights_url: "https://www.google.com/travel/flights?tfs=x" }, ...JSON.parse(JSON.stringify(answer).replaceAll(D, p.outbound_date!)) };
@@ -75,7 +82,7 @@ function setup(opts: Opts = {}) {
     } },
   };
   runInNewContext(readFileSync("flight-emails/Code.gs", "utf8") + "\nglobalThis.SETTINGS = SETTINGS;", ctx);
-  return { ctx, mails, calls, hours, triggers: () => triggers };
+  return { ctx, mails, calls, hours, clock, triggers: () => triggers };
 }
 const daysOf = (calls: Params[]) => calls.filter((c) => !isCalendar(c) && !c.departure_token).map((c) => c.outbound_date);
 
@@ -83,12 +90,9 @@ test("prices the next month both ways, then fully checks the two cheapest Friday
   const { ctx, calls } = setup();
   ctx.checkFares();
   const calendars = calls.filter(isCalendar);
-  expect(calendars).toHaveLength(2);
-  expect(calendars[0]).toMatchObject({ type: "2", departure_id: "IAH,HOU,SHV", arrival_id: "MCO", date_range_start: "2026-12-24", date_range_end: "2027-01-22" });
-  expect(calendars[1]).toMatchObject({ type: "2", departure_id: "MCO", arrival_id: "IAH,HOU,SHV" });
+  expect(calendars.map((c) => [c.departure_id, c.arrival_id])).toEqual([[HOUSTON, "MCO"], ["MCO", HOUSTON], ["SHV", "MCO"], ["MCO", "SHV"]]);
+  expect(calendars[0]).toMatchObject({ type: "2", date_range_start: "2026-12-24", date_range_end: "2027-01-22" });
   expect(daysOf(calls)).toEqual(["2027-01-09", "2027-01-16"]);
-  // 6 a day is 186 in a 31-day month; the free plan has 250.
-  expect(calls).toHaveLength(6);
 });
 
 test("finds a day trip that leaves time in Orlando and returns to the same airport", () => {
@@ -107,11 +111,11 @@ test("lists the rest of the month as rough prices, Friday to Monday only", () =>
   const { ctx, mails } = setup();
   ctx.checkFares();
   const rest = mails[0]!.body.split("Other days")[1]!;
-  expect(rest).toContain("Fri, Jan 8: about $200");
+  expect(rest).toContain("Fri, Jan 8: Houston about $200, Shreveport about $500");
   expect(rest).not.toContain("Sat, Jan 9");
   expect(rest).not.toMatch(/(Tue|Wed|Thu), /);
   // Dec 24 to Jan 22 has 5 Fridays, 4 Saturdays, 4 Sundays and 4 Mondays; two were fully checked.
-  expect(rest.match(/about \$/g)).toHaveLength(15);
+  expect(rest.match(/Houston about \$/g)).toHaveLength(15);
 });
 
 test("still shows the other city, as a starting price", () => {
@@ -155,7 +159,7 @@ test("says which day it couldn't check, and keeps the others", () => {
 });
 
 test("explains when the searches run out, and keeps what it already found", () => {
-  const { ctx, mails } = setup({ http: (_p, n) => (n > 4 ? [429, { error: "Your account has run out of searches." }] : null) });
+  const { ctx, mails } = setup({ http: (_p, n) => (n > 6 ? [429, { error: "Your account has run out of searches." }] : null) });
   ctx.checkFares();
   expect(mails[0]!.subject).toContain("$175 Houston");
   expect(mails[0]!.body).toContain("SerpApi has no searches left");
@@ -166,6 +170,34 @@ test("passes on SerpApi's reason when the month's prices fail", () => {
   ctx.checkFares();
   expect(mails[0]!.subject).toBe("Flight check didn't work this time");
   expect(mails[0]!.body).toContain("Unsupported value.");
+});
+
+test("stays well inside 250 searches a month by reusing Shreveport's prices every other morning", () => {
+  const { ctx, calls, clock, mails } = setup();
+  const perDay: number[] = [];
+  for (let day = 0; day < 31; day++) {
+    clock.today = new Date(Date.UTC(2026, 11, 23 + day)).toISOString().slice(0, 10);
+    const before = calls.length;
+    ctx.checkFares();
+    perDay.push(calls.length - before);
+  }
+  expect(perDay.slice(0, 4)).toEqual([8, 6, 8, 6]);
+  expect(calls.length).toBe(218);
+  expect(mails[1]!.body).toContain("Shreveport about $");
+});
+
+test("carries on with one city when the other has no month prices, and says so", () => {
+  const { ctx, mails } = setup({ prices: (_d, p) => ([p.departure_id, p.arrival_id].includes("SHV") ? null : 100) });
+  ctx.checkFares();
+  expect(mails[0]!.subject).toContain("$175 Houston");
+  expect(mails[0]!.body).toContain("No month prices for Shreveport");
+});
+
+test("when neither city has month prices, says what SerpApi said instead of blaming Google", () => {
+  const { ctx, mails } = setup({ prices: () => null });
+  ctx.checkFares();
+  expect(mails[0]!.subject).toBe("Flight check didn't work this time");
+  expect(mails[0]!.body).toContain("No month prices for Houston: Google Flights Calendar hasn't returned any results");
 });
 
 test("treats no results as no flights, not a failure", () => {
@@ -181,4 +213,11 @@ test("start sends one email now and schedules 6 AM without doubling up", () => {
   expect(mails).toHaveLength(1);
   expect(hours).toEqual([6]);
   expect(triggers().map((t) => t.getHandlerFunction())).toEqual(["somethingElse"]);
+});
+
+test("running it twice in a day doesn't search Shreveport's month twice", () => {
+  const { ctx, calls } = setup();
+  ctx.checkFares();
+  ctx.checkFares();
+  expect(calls).toHaveLength(14);
 });

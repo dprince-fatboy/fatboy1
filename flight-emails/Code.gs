@@ -7,7 +7,7 @@ const SETTINGS = {
   // Days of the week to consider: 0 is Sunday, 5 is Friday.
   WEEKDAYS: [5, 6, 0, 1],
   // How many of the cheapest days get their flight times checked. Each uses two
-  // searches, on top of two for the month. SerpApi's free plan has room for 3 at most.
+  // searches a morning. More than 2 won't fit SerpApi's free plan.
   DAYS_TO_CHECK: 2,
   // Least time between landing in Orlando and taking off again.
   HOURS_IN_ORLANDO: 4,
@@ -18,8 +18,10 @@ const SETTINGS = {
 
 const TIME_ZONE = "America/Chicago";
 const CITIES = [
-  { name: "Houston", airports: ["IAH", "HOU"] },
-  { name: "Shreveport", airports: ["SHV"] },
+  // The month calendar takes one airport or city per search; this is Google's code for Houston.
+  { name: "Houston", airports: ["IAH", "HOU"], calendarId: "/m/03l2n", refreshDays: 1 },
+  // Every other day, to save searches.
+  { name: "Shreveport", airports: ["SHV"], calendarId: "SHV", refreshDays: 2 },
 ];
 const ORLANDO = "MCO";
 // Flights out have to land early enough to spend HOURS_IN_ORLANDO before this.
@@ -65,7 +67,7 @@ function readSecrets() {
 
 /** Prices the whole month roughly, then checks real flights on the cheapest days. */
 function findTrips(today, key) {
-  const month = roughPrices(today, key);
+  const { month, notes } = roughPrices(today, key);
   const days = [], failed = [];
   let problem = "";
   for (const { date } of month.slice(0, SETTINGS.DAYS_TO_CHECK)) {
@@ -78,26 +80,54 @@ function findTrips(today, key) {
     }
   }
   const done = [...days.map((d) => d.date), ...failed];
-  return { days, failed, problem, rest: month.filter((d) => !done.includes(d.date)).sort((a, b) => (a.date < b.date ? -1 : 1)) };
+  return { days, failed, problem, notes, rest: month.filter((d) => !done.includes(d.date)).sort((a, b) => (a.date < b.date ? -1 : 1)) };
 }
 
-/** The cheapest flight out plus the cheapest flight home for each day, cheapest first. Ignores flight times. */
+/** Each day's rough price from each city, cheapest day first, and notes on any city that had none. */
 function roughPrices(today, key) {
-  const airports = CITIES.flatMap((c) => c.airports).join(",");
+  const notes = [], byDate = {};
+  for (const city of CITIES) {
+    try {
+      const prices = monthPrices(city, today, key);
+      for (const date of Object.keys(prices)) {
+        if (date > today && SETTINGS.WEEKDAYS.includes(new Date(date + "T00:00:00Z").getUTCDay()))
+          (byDate[date] = byDate[date] || []).push({ city: city.name, price: prices[date] });
+      }
+    } catch (e) {
+      if (e.stop) throw e;
+      notes.push(`No month prices for ${city.name}: ${e.message}`);
+    }
+  }
+  const month = Object.keys(byDate).map((date) => ({ date, cities: byDate[date], price: Math.min(...byDate[date].map((c) => c.price)) }));
+  if (!month.length) throw new Error(notes.join("\n") || "SerpApi had no prices for these days of the week.");
+  return { notes, month: month.sort((a, b) => a.price - b.price || (a.date < b.date ? -1 : 1)) };
+}
+
+/** The cheapest flight out plus the cheapest flight home for each day. Ignores flight times. */
+function monthPrices(city, today, key) {
+  const props = PropertiesService.getScriptProperties(), name = "month:" + city.name;
+  const saved = JSON.parse(props.getProperty(name) || "null");
+  if (saved && saved.on > addDays(today, -city.refreshDays)) return saved.prices;
+
   const range = {
     engine: "google_flights_calendar", type: 2, date_range_start: addDays(today, 1), date_range_end: addDays(today, SETTINGS.DAYS_AHEAD),
     adults: SETTINGS.TRAVELERS, currency: "USD", hl: "en", gl: "us",
   };
-  const out = pricesByDate(ask({ ...range, departure_id: airports, arrival_id: ORLANDO }, key));
-  const back = pricesByDate(ask({ ...range, departure_id: ORLANDO, arrival_id: airports }, key));
-  return Object.keys(out)
-    .filter((date) => back[date] && SETTINGS.WEEKDAYS.includes(new Date(date + "T00:00:00Z").getUTCDay()))
-    .map((date) => ({ date, price: out[date] + back[date] }))
-    .sort((a, b) => a.price - b.price || (a.date < b.date ? -1 : 1));
+  const out = pricesByDate({ ...range, departure_id: city.calendarId, arrival_id: ORLANDO }, key);
+  const back = pricesByDate({ ...range, departure_id: ORLANDO, arrival_id: city.calendarId }, key);
+  const prices = {};
+  for (const date of Object.keys(out)) if (back[date]) prices[date] = out[date] + back[date];
+  if (city.refreshDays > 1) props.setProperty(name, JSON.stringify({ on: today, prices }));
+  return prices;
 }
 
-const pricesByDate = (body) =>
-  Object.fromEntries((body.prices || []).filter((d) => d.price > 0).map((d) => [d.outbound_date, d.price]));
+function pricesByDate(params, key) {
+  const body = ask(params, key);
+  const priced = (body.prices || []).filter((d) => d.price > 0);
+  if (!priced.length) throw new Error(body.error || `SerpApi's answer had no prices in it. It had: ${Object.keys(body).join(", ")}.`);
+  return Object.fromEntries(priced.map((d) => [d.outbound_date, d.price]));
+}
+
 const addDays = (date, n) => new Date(Date.parse(date + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 
 /** The cheapest day trip on a date, and what the other city starts at. Uses two searches. */
@@ -221,15 +251,15 @@ function describe({ date, trip, others }) {
   };
 }
 
-function writeEmail({ days, failed, problem, rest }) {
+function writeEmail({ days, failed, problem, notes, rest }) {
   const found = days.filter((d) => d.trip).sort((a, b) => a.trip.price - b.trip.price || b.trip.minutes - a.trip.minutes);
   const none = days.filter((d) => !d.trip);
-  if (!days.length && !rest.length) return problemEmail(problem || "Google Flights didn't answer. The next check will try again.");
 
-  const others = rest.map((d) => `${niceDate(d.date)}: about ${money(d.price)}`);
+  const others = rest.map((d) => `${niceDate(d.date)}: ${d.cities.map((c) => `${c.city} about ${money(c.price)}`).join(", ")}`);
   const othersTitle = "Other days in the next month (rough prices, flight times not checked)";
   const footnotes = [
     problem,
+    ...notes,
     failed.length ? `Couldn't check: ${failed.map(niceDate).join("; ")}.` : "",
     ...none.map((d) => `No day trip found: ${niceDate(d.date)}. ${d.others.filter((o) => o.flight).map(otherText).join(". ")}`.trim()),
     `Prices are the total there and back for ${SETTINGS.TRAVELERS === 1 ? "one adult" : SETTINGS.TRAVELERS + " adults"}, from Google Flights, ` +
