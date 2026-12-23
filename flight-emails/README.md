@@ -28,8 +28,8 @@ The first email arrives within a few minutes, and the rest follow on schedule.
 ## What it checks
 
 Every morning it gets a rough price for each Friday, Saturday, Sunday and Monday
-in the next 30 days. Then it looks up real flights on the three cheapest days, to
-make sure there is time in Orlando. Those three are at the top of the email, and
+in the next 30 days. Then it looks up real flights on the two cheapest days, to
+make sure there is time in Orlando. Those two are at the top of the email, and
 the rest of the month is listed below with rough prices.
 
 ## Change it
@@ -44,10 +44,9 @@ again only if you change `SEND_AT`. Run **stop** to end the emails.
 
 ## What it costs
 
-It uses 8 searches a morning: 2 for the month and 2 for each day looked up. That
-is at most 248 a month, and SerpApi's free plan has 250 (as of December 2026).
-Running **start** again uses 8 more, so the last morning or so of that month may
-run out. The email says so if that happens. The next plan up is 1,000 searches
+It uses 6 searches a morning: 2 for the month and 2 for each day looked up. That
+is at most 186 a month, and SerpApi's free plan has 250 (as of December 2026).
+Running **start** again uses 6 more. If searches run out, the email says so. The next plan up is 1,000 searches
 for $25 a month.
 
 ## Limits
@@ -55,6 +54,6 @@ for $25 a month.
 - Fares come from Google Flights, not the whole web.
 - Rough prices add the cheapest flight out to the cheapest flight home, even if the
   times don't work, so a real day trip can cost more.
-- On the three days looked up, only the cheapest flight out gets its flight home
+- On the two days looked up, only the cheapest flight out gets its flight home
   checked. The other city shows a starting price, and a cheaper pair can be missed.
 - Flights out must land by 2:30 PM Orlando time.

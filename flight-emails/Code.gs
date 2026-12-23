@@ -7,8 +7,8 @@ const SETTINGS = {
   // Days of the week to consider: 0 is Sunday, 5 is Friday.
   WEEKDAYS: [5, 6, 0, 1],
   // How many of the cheapest days get their flight times checked. Each uses two
-  // searches, on top of two for the month. 3 is the most SerpApi's free plan allows.
-  DAYS_TO_CHECK: 3,
+  // searches, on top of two for the month. SerpApi's free plan has room for 3 at most.
+  DAYS_TO_CHECK: 2,
   // Least time between landing in Orlando and taking off again.
   HOURS_IN_ORLANDO: 4,
   TRAVELERS: 1,

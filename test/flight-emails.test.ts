@@ -79,16 +79,16 @@ function setup(opts: Opts = {}) {
 }
 const daysOf = (calls: Params[]) => calls.filter((c) => !isCalendar(c) && !c.departure_token).map((c) => c.outbound_date);
 
-test("prices the next month both ways, then fully checks the three cheapest Friday-to-Monday days", () => {
+test("prices the next month both ways, then fully checks the two cheapest Friday-to-Monday days", () => {
   const { ctx, calls } = setup();
   ctx.checkFares();
   const calendars = calls.filter(isCalendar);
   expect(calendars).toHaveLength(2);
   expect(calendars[0]).toMatchObject({ type: "2", departure_id: "IAH,HOU,SHV", arrival_id: "MCO", date_range_start: "2026-12-24", date_range_end: "2027-01-22" });
   expect(calendars[1]).toMatchObject({ type: "2", departure_id: "MCO", arrival_id: "IAH,HOU,SHV" });
-  expect(daysOf(calls)).toEqual(["2027-01-09", "2027-01-16", "2027-01-11"]);
-  // 8 a day is 248 in a 31-day month; the free plan has 250.
-  expect(calls).toHaveLength(8);
+  expect(daysOf(calls)).toEqual(["2027-01-09", "2027-01-16"]);
+  // 6 a day is 186 in a 31-day month; the free plan has 250.
+  expect(calls).toHaveLength(6);
 });
 
 test("finds a day trip that leaves time in Orlando and returns to the same airport", () => {
@@ -110,8 +110,8 @@ test("lists the rest of the month as rough prices, Friday to Monday only", () =>
   expect(rest).toContain("Fri, Jan 8: about $200");
   expect(rest).not.toContain("Sat, Jan 9");
   expect(rest).not.toMatch(/(Tue|Wed|Thu), /);
-  // Dec 24 to Jan 22 has 5 Fridays, 4 Saturdays, 4 Sundays and 4 Mondays; three were fully checked.
-  expect(rest.match(/about \$/g)).toHaveLength(14);
+  // Dec 24 to Jan 22 has 5 Fridays, 4 Saturdays, 4 Sundays and 4 Mondays; two were fully checked.
+  expect(rest.match(/about \$/g)).toHaveLength(15);
 });
 
 test("still shows the other city, as a starting price", () => {
