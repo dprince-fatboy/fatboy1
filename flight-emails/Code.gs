@@ -1,19 +1,19 @@
 // Emails the cheapest same-day round trips from Houston or Shreveport to Orlando,
-// three times a day. Runs in Google Apps Script. Setup steps are in README.md.
+// every morning, for the month ahead. Runs in Google Apps Script. Setup steps are in README.md.
 
 const SETTINGS = {
-  // Days to check, such as ["2027-02-05", "2027-02-06"]. Leave empty to use Friday
-  // through Monday of the first weekend that is at least DAYS_AHEAD days away.
-  DATES: [],
-  DAYS_AHEAD: 14,
-  // Days checked fresh for each email; the rest show their last price. 1 fits
-  // SerpApi's free plan. 4 checks every day every time, and needs a paid plan.
-  DAYS_PER_EMAIL: 1,
+  // How far ahead to look, starting tomorrow.
+  DAYS_AHEAD: 30,
+  // Days of the week to consider: 0 is Sunday, 5 is Friday.
+  WEEKDAYS: [5, 6, 0, 1],
+  // How many of the cheapest days get their flight times checked. Each uses two
+  // searches, on top of two for the month. 3 is the most SerpApi's free plan allows.
+  DAYS_TO_CHECK: 3,
   // Least time between landing in Orlando and taking off again.
   HOURS_IN_ORLANDO: 4,
   TRAVELERS: 1,
   // Hours of the day to send, Central time. Google sends within about 15 minutes of each.
-  SEND_AT: [7, 13, 20],
+  SEND_AT: [6],
 };
 
 const TIME_ZONE = "America/Chicago";
@@ -26,7 +26,6 @@ const ORLANDO = "MCO";
 // Connections home to Shreveport stop leaving around then.
 const LAST_FLIGHT_HOME = "18:30";
 const TRIES = 3;
-const SAVED = "day:";
 
 /** Run this once: sends the first email and schedules the rest. Safe to run again. */
 function start() {
@@ -46,14 +45,11 @@ function stop() {
 
 function checkFares() {
   const { key, to } = readSecrets();
-  const dates = datesToCheck(Utilities.formatDate(new Date(), TIME_ZONE, "yyyy-MM-dd"));
   let mail;
-  if (!dates.length) {
-    mail = problemEmail("All of the chosen dates have passed. Add new ones to DATES in the script.");
-  } else {
-    const saved = loadSaved(dates);
-    const { failed, problem } = refresh(dates, saved, key);
-    mail = writeEmail(dates.filter((d) => saved[d]).map((d) => saved[d]), failed, problem);
+  try {
+    mail = writeEmail(findTrips(Utilities.formatDate(new Date(), TIME_ZONE, "yyyy-MM-dd"), key));
+  } catch (e) {
+    mail = problemEmail(e.message);
   }
   MailApp.sendEmail({ to, name: "Orlando flight watch", ...mail });
 }
@@ -65,50 +61,44 @@ function readSecrets() {
   return { key: key.trim(), to: to.trim() };
 }
 
-function datesToCheck(today) {
-  if (SETTINGS.DATES.length) return SETTINGS.DATES.filter((d) => d > today).sort();
-  const day = new Date(today + "T00:00:00Z");
-  day.setUTCDate(day.getUTCDate() + SETTINGS.DAYS_AHEAD);
-  day.setUTCDate(day.getUTCDate() + ((5 - day.getUTCDay() + 7) % 7));
-  return [0, 1, 2, 3].map((i) => new Date(day.getTime() + i * 86400000).toISOString().slice(0, 10));
-}
+// ---- Finding trips ----
 
-// ---- Remembering prices between emails ----
-
-function now() { return Date.now(); }
-
-function loadSaved(dates) {
-  const props = PropertiesService.getScriptProperties(), all = props.getProperties(), saved = {};
-  for (const name of Object.keys(all)) {
-    if (!name.startsWith(SAVED)) continue;
-    const date = name.slice(SAVED.length);
-    if (dates.includes(date)) saved[date] = JSON.parse(all[name]);
-    else props.deleteProperty(name);
-  }
-  return saved;
-}
-
-/** Checks every day that has no price yet, or else the ones checked longest ago. */
-function refresh(dates, saved, key) {
-  const missing = dates.filter((d) => !saved[d]);
-  const oldest = dates.filter((d) => saved[d]).sort((a, b) => saved[a].at - saved[b].at);
-  const due = [...missing, ...oldest].slice(0, Math.max(missing.length, SETTINGS.DAYS_PER_EMAIL));
-  const failed = [];
-  for (const date of due) {
+/** Prices the whole month roughly, then checks real flights on the cheapest days. */
+function findTrips(today, key) {
+  const month = roughPrices(today, key);
+  const days = [], failed = [];
+  let problem = "";
+  for (const { date } of month.slice(0, SETTINGS.DAYS_TO_CHECK)) {
     try {
-      const found = { date, at: now(), checked: Utilities.formatDate(new Date(), TIME_ZONE, "EEE h:mm a"), ...findTrip(date, key) };
-      saved[date] = found;
-      PropertiesService.getScriptProperties().setProperty(SAVED + date, JSON.stringify(found));
+      days.push({ date, ...findTrip(date, key) });
     } catch (e) {
-      if (e.stop) return { failed: [], problem: e.message };
+      if (e.stop) { problem = e.message; break; }
       console.log(`${date}: ${e.message}`);
       failed.push(date);
     }
   }
-  return { failed, problem: "" };
+  const done = [...days.map((d) => d.date), ...failed];
+  return { days, failed, problem, rest: month.filter((d) => !done.includes(d.date)).sort((a, b) => (a.date < b.date ? -1 : 1)) };
 }
 
-// ---- Finding trips ----
+/** The cheapest flight out plus the cheapest flight home for each day, cheapest first. Ignores flight times. */
+function roughPrices(today, key) {
+  const airports = CITIES.flatMap((c) => c.airports).join(",");
+  const range = {
+    engine: "google_flights_calendar", type: 2, date_range_start: addDays(today, 1), date_range_end: addDays(today, SETTINGS.DAYS_AHEAD),
+    adults: SETTINGS.TRAVELERS, currency: "USD", hl: "en", gl: "us",
+  };
+  const out = pricesByDate(ask({ ...range, departure_id: airports, arrival_id: ORLANDO }, key));
+  const back = pricesByDate(ask({ ...range, departure_id: ORLANDO, arrival_id: airports }, key));
+  return Object.keys(out)
+    .filter((date) => back[date] && SETTINGS.WEEKDAYS.includes(new Date(date + "T00:00:00Z").getUTCDay()))
+    .map((date) => ({ date, price: out[date] + back[date] }))
+    .sort((a, b) => a.price - b.price || (a.date < b.date ? -1 : 1));
+}
+
+const pricesByDate = (body) =>
+  Object.fromEntries((body.prices || []).filter((d) => d.price > 0).map((d) => [d.outbound_date, d.price]));
+const addDays = (date, n) => new Date(Date.parse(date + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 
 /** The cheapest day trip on a date, and what the other city starts at. Uses two searches. */
 function findTrip(date, key) {
@@ -147,6 +137,14 @@ const sameDay = (f, date) => f.leaves.startsWith(date) && f.lands.startsWith(dat
 const minutesBetween = (a, b) => (Date.parse(b + ":00Z") - Date.parse(a + ":00Z")) / 60000;
 
 function search(params, key) {
+  const body = ask(params, key);
+  return {
+    flights: [...(body.best_flights || []), ...(body.other_flights || [])].map(readFlight).filter(Boolean),
+    url: (body.search_metadata || {}).google_flights_url || "",
+  };
+}
+
+function ask(params, key) {
   const url = "https://serpapi.com/search.json?" +
     Object.entries({ ...params, api_key: key }).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
   let problem = "";
@@ -167,11 +165,7 @@ function search(params, key) {
     if (code === 401) throw stopError("SerpApi didn't accept the key. Check SERPAPI_KEY in Script Properties.");
     if (code === 429 && /run out/i.test(error))
       throw stopError("SerpApi has no searches left. The free ones come back each month, or you can move to a paid plan.");
-    if (code === 200 && (!error || /any results/i.test(error)))
-      return {
-        flights: [...(body.best_flights || []), ...(body.other_flights || [])].map(readFlight).filter(Boolean),
-        url: (body.search_metadata || {}).google_flights_url || "",
-      };
+    if (code === 200 && (!error || /any results/i.test(error))) return body;
     problem = `SerpApi answered ${code}: ${error.slice(0, 200)}`;
   }
   throw new Error(problem);
@@ -218,28 +212,29 @@ const otherText = ({ city, flight }) => (flight
   ? `${city}: from ${money(flight.price)}, leaving ${clock(flight.leaves)} (flight home not checked)`
   : `${city}: none shown`);
 
-function describe({ date, checked, trip, others }) {
+function describe({ date, trip, others }) {
   return {
     title: `${trip.city}, ${niceDate(date)}`,
     lines: ["Go: " + legText(trip.out), "Back: " + legText(trip.back)],
-    notes: [`${duration(trip.minutes)} in Orlando. Checked ${checked}.`, ...others.map(otherText)],
+    notes: [`${duration(trip.minutes)} in Orlando.`, ...others.map(otherText)],
     url: /^https:\/\/www\.google\.com\//.test(trip.url) ? trip.url : "https://www.google.com/travel/flights",
   };
 }
 
-function writeEmail(days, failed, problem) {
+function writeEmail({ days, failed, problem, rest }) {
   const found = days.filter((d) => d.trip).sort((a, b) => a.trip.price - b.trip.price || b.trip.minutes - a.trip.minutes);
   const none = days.filter((d) => !d.trip);
-  if (!days.length) return problemEmail(problem || "Google Flights didn't answer. The next check will try again.");
+  if (!days.length && !rest.length) return problemEmail(problem || "Google Flights didn't answer. The next check will try again.");
 
+  const others = rest.map((d) => `${niceDate(d.date)}: about ${money(d.price)}`);
+  const othersTitle = "Other days in the next month (rough prices, flight times not checked)";
   const footnotes = [
     problem,
-    failed.length ? `Couldn't check this time: ${failed.map(niceDate).join("; ")}.` : "",
+    failed.length ? `Couldn't check: ${failed.map(niceDate).join("; ")}.` : "",
     ...none.map((d) => `No day trip found: ${niceDate(d.date)}. ${d.others.filter((o) => o.flight).map(otherText).join(". ")}`.trim()),
-    `Prices are the total there and back for ${SETTINGS.TRAVELERS === 1 ? "one adult" : SETTINGS.TRAVELERS + " adults"}, from Google Flights. ` +
-      "Bags may cost extra. Times are Central for the checks and local for the flights. Prices can change before you book.",
+    `Prices are the total there and back for ${SETTINGS.TRAVELERS === 1 ? "one adult" : SETTINGS.TRAVELERS + " adults"}, from Google Flights, ` +
+      `checked ${Utilities.formatDate(new Date(), TIME_ZONE, "EEE h:mm a")} Central. Bags may cost extra. Prices can change before you book.`,
   ].filter(Boolean);
-  if (!found.length) return simpleEmail("No Orlando day trips found this time", footnotes);
 
   const card = (day, first) => {
     const d = describe(day);
@@ -253,13 +248,18 @@ function writeEmail(days, failed, problem) {
   };
   const top = found[0];
   return {
-    subject: `${money(top.trip.price)} ${top.trip.city} to Orlando and back, ${niceDate(top.date)}`,
+    subject: top ? `${money(top.trip.price)} ${top.trip.city} to Orlando and back, ${niceDate(top.date)}` : "No Orlando day trips found this time",
     htmlBody: wrap(found.map((d, i) => card(d, i === 0)).join("") +
-      footnotes.map((n) => `<p style="color:#555;font-size:13px;margin:8px 0">${esc(n)}</p>`).join("")),
-    body: found.map((day) => {
-      const d = describe(day);
-      return [`${money(day.trip.price)} ${d.title}`, ...d.lines, ...d.notes, `See these flights: ${d.url}`].join("\n");
-    }).concat(footnotes).join("\n\n"),
+      (others.length ? `<p style="font-weight:bold;margin:20px 0 4px">${othersTitle}</p><div>${others.map(esc).join("<br>")}</div>` : "") +
+      footnotes.map((n) => `<p style="color:#555;font-size:13px;margin:12px 0">${esc(n)}</p>`).join("")),
+    body: [
+      ...found.map((day) => {
+        const d = describe(day);
+        return [`${money(day.trip.price)} ${d.title}`, ...d.lines, ...d.notes, `See these flights: ${d.url}`].join("\n");
+      }),
+      ...(others.length ? [[othersTitle, ...others].join("\n")] : []),
+      ...footnotes,
+    ].join("\n\n"),
   };
 }
 
