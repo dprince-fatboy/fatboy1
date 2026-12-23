@@ -52,3 +52,8 @@ Run `npm run dev`, then open `/l/<LEAGUE_CODE>` for the league page or
 - `src/dynasty-api.ts`: turns Dynasty API data into what the page needs
 - `src/worker.ts`: the server
 - `web/`: the page
+
+## Also here
+
+`flight-emails/` is separate from the tracker: it emails cheap day trips to
+Orlando. See its [setup steps](flight-emails/README.md).
